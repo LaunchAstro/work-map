@@ -70,15 +70,22 @@ const card = (shares: Pick<TicketShare, 'by' | 'at'>[]): HTMLElement => {
   return root;
 };
 
+it('labels a stored build estimate on the card and in the accessible bar', () => {
+  const root = card([{ by: 'deep', at }]);
+  expect(root.querySelector('.progress-meter .bar-title')?.textContent).toBe('Estimate');
+  expect(root.querySelector('.scope-bar')?.getAttribute('aria-label')).toContain(
+    'Estimated build 50% · Recorded live 0% · 50% from earlier re-checks · Release unverified',
+  );
+});
 it('a ticket card dates its frozen audit score from the newest re-check or deep sync', () => {
   const line = card([
     { by: 'luna', at: '2026-10-15T23:30:00Z' },
     { by: 'deep', at: '2026-10-16T22:00:00Z' },
     { by: 'audit', at: '2026-10-17T00:00:00Z' },
   ]).querySelector('.score-line');
-  expect(line?.textContent).toBe('Scored 17 Oct');
+  expect(line?.textContent).toBe('Estimate 17 Oct');
   expect(line?.getAttribute('title')).toBe(
-    'Last audit score, 17 Oct, 8:00 am. The audit is retired, so this score no longer changes.',
+    'Latest stored re-check, 17 Oct, 8:00 am. Earlier estimates may also contribute.',
   );
   expect(
     card([
@@ -87,14 +94,14 @@ it('a ticket card dates its frozen audit score from the newest re-check or deep 
     ]).querySelector('.score-line'),
   ).toBeNull();
 });
-it('a score with an unreadable time is left out of the Scored line', () => {
+it('a score with an unreadable time is left out of the estimate date', () => {
   expect(card([{ by: 'luna', at: 'not a time' }]).querySelector('.score-line')).toBeNull();
   expect(
     card([
       { by: 'deep', at: 'not a time' },
       { by: 'luna', at: '2026-10-15T23:30:00Z' },
     ]).querySelector('.score-line')?.textContent,
-  ).toBe('Scored 16 Oct');
+  ).toBe('Estimate 16 Oct');
 });
 it('the card face carries no ticket closure line; it lives in the section details (#88 q14)', () => {
   const root = document.createElement('div');

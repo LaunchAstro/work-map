@@ -2,7 +2,13 @@
 //
 // The words the diagram shows, kept apart from the drawing so they are tested.
 
-import type { ProgressTicket } from '../core/ticket-progress.ts';
+import {
+  asideWords,
+  isAbsorbed,
+  statusOf,
+  type ProgressTicket,
+  type TicketCounts,
+} from '../core/ticket-progress.ts';
 import { shortTime, stamp } from '../core/time.ts';
 
 export interface View {
@@ -51,7 +57,34 @@ export function scoredLine(
   if (!newest) return null;
   const when = shortTime(newest);
   return {
-    label: `Scored ${when.split(',')[0]}`,
-    title: `Last audit score, ${when}. The audit is retired, so this score no longer changes.`,
+    label: `Estimate ${when.split(',')[0]}`,
+    title: `Latest stored re-check, ${when}. Earlier estimates may also contribute.`,
   };
+}
+
+/** The issue's own state, separate from any completion inherited from a parent. */
+export function directCounts(counts: TicketCounts): { open: number; completed: number } {
+  let open = 0;
+  let completed = 0;
+  for (const ticket of counts.tickets) {
+    if (isAbsorbed(ticket)) continue;
+    const status = statusOf(ticket);
+    if (status === 'open') open++;
+    if (status === 'done') completed++;
+  }
+  return { open, completed };
+}
+
+/** Keep the meter fraction and explain which tickets actually remain open. */
+export function ticketWords(counts: TicketCounts | undefined, bugs = false): string {
+  if (!counts?.total) return 'No mapped tickets' + asideWords(counts);
+  const direct = directCounts(counts);
+  const fraction = `${counts.completed}/${counts.total}`;
+  const completion = bugs
+    ? `${direct.completed} completed`
+    : counts.absorbed
+      ? `${fraction} counted complete (${direct.completed} direct, ${counts.completed - direct.completed} via parent)`
+      : `${fraction} completed`;
+  const unknown = counts.unknown ? ` · ${counts.unknown} closure unknown` : '';
+  return `${completion} · ${direct.open} open${asideWords({ ...counts, audited: 0 })}${unknown}`;
 }

@@ -26,7 +26,7 @@ export function Meters(
     <>
       <div className="progress-meter">
         <div className="bar-title" title={props.progressTitle}>
-          Progress
+          {props.progress.label}
         </div>
         <Bar {...props} id={`${props.id}:progress`} model={props.progress} />
       </div>
@@ -140,9 +140,7 @@ export function Box(
           tickets={shown.tickets}
           review={shown.review}
           momentum={shown.momentum}
-          progressTitle={
-            props.tickets ? 'Built and live, weighted by unit size' : work?.scope.reason
-          }
+          progressTitle={props.tickets ? shown.progress.segments[0]?.words : work?.scope.reason}
           tip={props.tip}
           showTip={props.showTip}
           hideTip={props.hideTip}
@@ -167,7 +165,7 @@ export function Box(
               className="open-bugs"
               value={shown.bugs.open}
               label={shown.bugs.open === 1 ? 'open bug' : 'open bugs'}
-              title={`${shown.bugs.fixed} fixed`}
+              title={`${shown.bugs.fixed} completed`}
             />
           ) : null}
         </div>

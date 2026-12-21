@@ -151,7 +151,9 @@ describe('absorbed tickets follow their parent; dropped tickets leave the total 
       absorbed('Example/app#3', null),
     ]).byNode['build'];
     expect(asideWords(counts)).toBe(' · 1 absorbed · 1 dropped');
-    expect(ticketSummary(counts, true)).toBe('2/2 completed · 1 absorbed · 1 dropped');
+    expect(ticketSummary(counts, true)).toBe(
+      '2/2 counted complete (1 direct, 1 via parent) · 0 open · 1 absorbed · 1 dropped',
+    );
     const allDropped = build([absorbed('Example/app#1', null)]).totals;
     expect(ticketSummary(allDropped, true)).toBe('No mapped tickets · 1 dropped');
   });

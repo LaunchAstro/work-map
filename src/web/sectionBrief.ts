@@ -3,7 +3,7 @@ import { currentSpecProgress, type SpecProgress } from '../core/spec-progress.ts
 import type { NodeView, Snapshot } from '../core/contract.ts';
 import type { SectionWork } from '../core/work.ts';
 import { stamp } from '../core/time.ts';
-import { pct } from './words.ts';
+import { pct, ticketWords } from './words.ts';
 import { specDocumentState } from './stage.ts';
 
 export type BriefLink = { readonly title: string; readonly url: string };
@@ -321,7 +321,7 @@ export function buildSectionBrief(
       ...(node.units.length ? [] : ['Scope: pending approved weights and audit evidence']),
       ...(ticketProgress
         ? [
-            `Ticket completion: ${ticketCount?.completed ?? 0}/${ticketCount?.total ?? 0}; absorbed ${ticketCount?.absorbed ?? 0}; dropped ${ticketCount?.dropped ?? 0}; unknown closure ${ticketCount?.unknown ?? 0}`,
+            `Ticket completion: ${ticketWords(ticketCount)}`,
             `Issue census: ${ticketProgress.at ? stamp(ticketProgress.at) : 'pending'}; ${ticketProgress.complete ? 'complete' : 'incomplete'}; unplaced ${ticketProgress.unplaced.length}; missing ${ticketProgress.missing.length}`,
             'Ticket closure does not establish reviewed, merged, deployed or live scope.',
           ]

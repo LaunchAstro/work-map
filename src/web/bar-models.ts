@@ -74,7 +74,7 @@ export function reviewBar(work: MeterData | undefined): BarModel {
       pending: null,
       meter: null,
       segments: [
-        { key: 'unreviewed', tone: 'rest', share: 100, label: null, words: 'No PRs to review yet' },
+        { key: 'unreviewed', tone: 'rest', share: 100, label: null, words: 'No tracked PRs' },
       ],
     };
   if (value == null) return pendingBar('review', 'Review pending');
@@ -90,14 +90,14 @@ export function reviewBar(work: MeterData | undefined): BarModel {
         tone: 'reviewed',
         share: value,
         label: reviewed,
-        words: `Reviewed · ${shown(value, reviewed)}`,
+        words: `Changed lines · ${shown(value, reviewed)} on PRs with recorded approval`,
       },
       {
         key: 'unreviewed',
         tone: 'rest',
         share: 100 - value,
         label: null,
-        words: `Unreviewed · ${shown(100 - value, 100 - reviewed)}`,
+        words: `Changed lines · ${shown(100 - value, 100 - reviewed)} on PRs without qualifying approval`,
       },
     ]),
   };

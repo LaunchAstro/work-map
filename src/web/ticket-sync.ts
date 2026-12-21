@@ -1,5 +1,6 @@
 import type { Snapshot } from '../core/contract.ts';
-import { asideWords, ticketProgressCurrent } from '../core/ticket-progress.ts';
+import { ticketWords } from './words.ts';
+import { ticketProgressCurrent } from '../core/ticket-progress.ts';
 
 /** A ticket Sync's outcome: complete, or paused while the census or another source is pending. */
 export interface TicketSyncOutcome {
@@ -36,6 +37,6 @@ export function ticketSyncOutcome(
     };
   return {
     status: sourceWarnings.length ? 'paused' : 'complete',
-    message: `${section === null ? 'Ticket census' : 'Shared ticket census refreshed; selected section'} · ${selected.total ? `${selected.completed}/${selected.total} completed` : 'No mapped tickets'}${asideWords(selected)}${warning}`,
+    message: `${section === null ? 'Ticket census' : 'Shared ticket census refreshed; selected section'} · ${ticketWords(selected)}${warning}`,
   };
 }

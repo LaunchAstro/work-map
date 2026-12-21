@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react';
 import {
-  asideWords,
   daysLeft,
   isAbsorbed,
   statusOf,
@@ -11,13 +10,12 @@ import {
   type TicketCounts,
   type TicketProgress,
 } from '../core/ticket-progress.ts';
-import { shortStamp } from './words.ts';
+import { shortStamp, ticketWords } from './words.ts';
 import { CalloutGroup, HeaderCallout } from './Callout.tsx';
 
 export function ticketSummary(counts: TicketCounts | undefined, current: boolean): string {
-  if (!counts?.total)
-    return `${current ? 'No mapped tickets' : 'No mapped tickets · census pending'}${asideWords(counts)}`;
-  return `${counts.completed}/${counts.total} completed${asideWords(counts)}${counts.unknown ? ` · ${counts.unknown} closure unknown` : ''}${!current ? ' · dated evidence' : ''}`;
+  const suffix = current ? '' : counts?.total ? ' · dated evidence' : ' · census pending';
+  return ticketWords(counts) + suffix;
 }
 export function TicketDetails(props: {
   counts: TicketCounts | undefined;
@@ -39,15 +37,26 @@ export function TicketDetails(props: {
         {current ? 'Current issue census.' : 'Current percentage pending.'}
       </p>
       <p>
-        Counts work cards (tickets, specs and umbrella issues) once. Bugs found by checks are
-        counted in Bugs and questions (grilling, research, prototype) are left out, as the
-        project&apos;s labels say. A ticket closed as absorbed into a parent counts by that parent;
-        one closed as not planned with no parent is dropped and leaves the total. Ticket closure
-        does not establish reviewed, merged, deployed or live scope.
+        Tickets include mapped work, specs and umbrella issues. Absorbed tickets follow their parent
+        in the fraction. Only issues still open on GitHub count as open. Dropped tickets and
+        questions are excluded. Bugs are counted separately.
+      </p>
+      <p>
+        GitHub marks direct completions as closed with reason COMPLETED. Ticket closure does not
+        establish reviewed, merged, deployed or live scope. Historical estimates can credit open
+        work without acceptance or release evidence.
+      </p>
+      <p>
+        Review shows the share of changed lines (additions plus deletions) on tracked open and
+        merged PRs with a qualifying approval for the current revision. The map cannot verify
+        reviewer independence.
       </p>
       {p.reason ? <p>{p.reason}</p> : null}
       <div className="brief-groups">
-        <CalloutGroup title="Completed" count={props.counts?.completed ?? 0}>
+        <CalloutGroup
+          title={props.counts?.absorbed ? 'Counted complete' : 'Completed'}
+          count={props.counts?.completed ?? 0}
+        >
           <TicketLinks
             tickets={props.counts?.tickets.filter((t) => statusOf(t) === 'done') ?? []}
           />
@@ -69,9 +78,7 @@ export function TicketDetails(props: {
         ) : null}
         {props.bugs ? (
           <CalloutGroup title="Bugs" count={props.bugs.total}>
-            <p>
-              {props.bugs.completed}/{props.bugs.total} fixed{asideWords(props.bugs)}
-            </p>
+            <p>{ticketWords(props.bugs, true)}</p>
             <TicketLinks tickets={props.bugs.tickets} />
           </CalloutGroup>
         ) : null}
@@ -158,16 +165,20 @@ const KIND_WORDS: Readonly<Record<CensusKind, string>> = {
   unplaced: 'Not on the map',
   outside: 'Outside the plan',
 };
-const dayWords = (left: number): string =>
-  left < 0.5
-    ? '<1 day left'
-    : `${Math.round(left)} ${Math.round(left) === 1 ? 'day' : 'days'} left`;
+function dayWords(counts: TicketCounts | undefined): string | null {
+  const left = daysLeft(counts);
+  if (left === null || counts?.tickets.some((t) => t.share?.unit?.startsWith('section:')))
+    return null;
+  const days = Math.round(left);
+  if (days === 0) return 'Est. <1 day left';
+  return `Est. ${days} ${days === 1 ? 'day' : 'days'} left`;
+}
 /** Days of work left on a card (#232); nothing where the map has no unit days. */
 export function DaysLeft(props: { counts: TicketCounts | undefined }): ReactNode {
-  const left = daysLeft(props.counts);
+  const left = dayWords(props.counts);
   return left === null ? null : (
-    <p className="days-left" title="Unit days × (1 − built), the weights Progress uses">
-      {dayWords(left)}
+    <p className="days-left" title="Estimated unit days less estimated build credit">
+      {left}
     </p>
   );
 }
@@ -179,7 +190,7 @@ export function AllTickets(props: {
 }): ReactNode {
   if (!ticketProgressCurrent(props.tickets, props.now, props.failed)) return null;
   const c = ticketCensus(props.tickets);
-  const left = daysLeft(props.tickets.totals);
+  const left = dayWords(props.tickets.totals);
   const tip = [
     `Every ticket on this map's repositories: ${c.done} done · ${c.open} open.`,
     ...c.kinds.map((k) => `${KIND_WORDS[k.kind]}: ${k.done} done · ${k.open} open`),
@@ -187,12 +198,12 @@ export function AllTickets(props: {
     `Absorbed into done work: ${c.absorbedDone}`,
     `Dropped: ${c.dropped}`,
     ...(c.unknown ? [`Closure unknown: ${c.unknown}`] : []),
-    'The cards count build work only.',
+    'Ticket bars and estimated days cover mapped build work only.',
   ].join('\n');
   return (
     <span className="all-tickets" tabIndex={0} title={tip}>
       All tickets {c.done} done · {c.open} open
-      {left === null ? null : ` · ${dayWords(left)}`}
+      {left === null ? null : ` · ${left}`}
     </span>
   );
 }

@@ -64,9 +64,9 @@ it('reads as whole days on the card', () => {
     box.innerHTML = renderToStaticMarkup(h(DaysLeft, { counts: c }));
     return box.textContent ?? '';
   };
-  expect(words(2.4)).toBe('2 days left');
-  expect(words(1)).toBe('1 day left');
-  expect(words(0.3)).toBe('<1 day left');
+  expect(words(2.4)).toBe('Est. 2 days left');
+  expect(words(1)).toBe('Est. 1 day left');
+  expect(words(0.3)).toBe('Est. <1 day left');
 });
 
 it('adds the total to the header', () => {
@@ -82,5 +82,22 @@ it('adds the total to the header', () => {
   box.innerHTML = renderToStaticMarkup(
     h(AllTickets, { tickets: progress, failed: false, now: Date.parse(at) }),
   );
-  expect(box.querySelector('.all-tickets')!.textContent).toMatch(/ · 2 days left$/u);
+  expect(box.querySelector('.all-tickets')!.textContent).toMatch(/ · Est\. 2 days left$/u);
+});
+
+it('never calls section weights days in the header or details', () => {
+  const counts = ticketCounts(
+    [
+      {
+        ...ticket(true),
+        share: { unit: 'section:found', by: 'deep', at, weight: 1, built: 0, live: 0 },
+      },
+    ],
+    true,
+  );
+  const tickets = { ...pendingTicketProgress(), at, complete: true, reason: null, totals: counts };
+  expect(renderToStaticMarkup(h(DaysLeft, { counts }))).toBe('');
+  expect(
+    renderToStaticMarkup(h(AllTickets, { tickets, failed: false, now: Date.parse(at) })),
+  ).not.toContain('day left');
 });
