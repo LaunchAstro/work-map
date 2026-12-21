@@ -134,18 +134,26 @@ const issueLink = (i: WorkIssue): { key: string; title: string; url: string } =>
   url: i.url,
 });
 
-/**
- * Where a PR sits: its declared section, then its units, then the tickets it names (as the given
- * ticket placement decides), its lane, history, prose links and the repository default (#121).
- * Shared with ticket progress, which places tickets by the PR that closed them (#191).
- */
-export function prPlacer(input: {
+interface PrPlacementInput {
   project: Project;
   plan: Plan;
   nodes: readonly Pick<NodeView, 'id' | 'units'>[];
   mergedPrs?: readonly PrView[] | undefined;
   prLanes?: Readonly<Record<string, string>> | undefined;
-}): (
+  issues?: Readonly<Record<string, WorkIssue>>;
+  maps?: Readonly<Record<string, string>>;
+  prs?: readonly OpenPr[];
+  trackedMergedPrs?: readonly OpenPr[];
+}
+
+/**
+ * A PR follows its section, units, own section map, named tickets, lane, history,
+ * prose links and repository default, in that order.
+ * Shared with ticket progress, which places tickets by the PR that closed them (#191).
+ */
+export function prPlacer(
+  input: PrPlacementInput,
+): (
   p: OpenPr,
   placement: (ticket: string) => string | null,
 ) => { box: string | undefined | null; inferred: boolean } {
@@ -153,6 +161,16 @@ export function prPlacer(input: {
   const boxes = new Set(input.nodes.map((n) => n.id));
   const owner = new Map(input.nodes.flatMap((n) => n.units.map((u) => [u.id, n.id] as const)));
   const matcher = idMatcher([...Object.keys(plan.units), ...Object.keys(plan.tickets)]);
+  // A full issue census can replace the issues under a reused repository name while
+  // incremental PR history still contains the previous repository's numbers.
+  const prKeys = new Set([
+    ...(input.prs ?? []).map((p) => p.key),
+    ...(input.trackedMergedPrs ?? []).map((p) => p.key),
+    ...(input.mergedPrs ?? []).map((p) => `${project.productRepo}#${p.number}`),
+  ]);
+  const overrides =
+    project.progress?.basis === 'ticket-count' ? project.progress.issues : undefined;
+  const isIssue = (key: string): boolean => !!(input.issues?.[key] || overrides?.[key]);
   return (p, placement) => {
     const repository = p.key.split('#')[0] ?? project.productRepo;
     const ref = refsFor(
@@ -170,9 +188,15 @@ export function prPlacer(input: {
     );
     const fallback =
       historical?.links.map((l) => owner.get(l.unit)).find(Boolean) ?? historical?.inferred?.box;
-    // Placed issues named in prose ("For #49") place the PR only when they all agree on one section.
+    // Only an explicit section map can place a PR by its own key when an issue shares it.
+    const mapped = isIssue(p.key) ? input.maps?.[p.key] : placement(p.key);
+    const own = mapped && (mapped === 'outside' || boxes.has(mapped)) ? mapped : undefined;
+    // A prose mention cannot distinguish an issue from a PR with the same key.
+    // Native and declared ticket links above still identify issues.
     const prose = new Set(
-      proseIssueKeys(p.body ?? '', repository).flatMap((k) => placement(k) ?? []),
+      proseIssueKeys(p.body ?? '', repository)
+        .filter((key) => !prKeys.has(key) || !isIssue(key))
+        .flatMap((k) => placement(k) ?? []),
     );
     const repositoryDefault =
       project.progress?.basis === 'ticket-count'
@@ -184,7 +208,7 @@ export function prPlacer(input: {
         unitBox ??
         (ref.outside
           ? null
-          : (placement(p.key) ??
+          : (own ??
             issuePlace ??
             input.prLanes?.[p.key] ??
             fallback ??
@@ -199,15 +223,13 @@ export function prPlacer(input: {
  * Ticket progress's closing input from the work cache's merged PRs (#191): each PR closes GitHub's
  * closing links plus every ticket in its body's closing lists, and sits where `prPlacer` puts it.
  */
-export function closingFrom(input: {
-  project: Project;
-  plan: Plan;
-  nodes: readonly Pick<NodeView, 'id' | 'units'>[];
-  closedBy: readonly OpenPr[];
-  mergedPrs?: readonly PrView[] | undefined;
-  prLanes?: Readonly<Record<string, string>> | undefined;
-}): NonNullable<Parameters<typeof buildTicketProgress>[0]['closing']> {
-  const place = prPlacer(input);
+export function closingFrom(
+  input: PrPlacementInput & { closedBy: readonly OpenPr[] },
+): NonNullable<Parameters<typeof buildTicketProgress>[0]['closing']> {
+  const place = prPlacer({
+    ...input,
+    trackedMergedPrs: [...(input.trackedMergedPrs ?? []), ...input.closedBy],
+  });
   const byKey = new Map(input.closedBy.map((p) => [p.key, p]));
   return {
     prs: input.closedBy.map((p) => ({

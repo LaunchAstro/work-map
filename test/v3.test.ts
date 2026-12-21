@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { buildWork, type OpenPr, type WorkIssue } from '../src/core/work.ts';
+import { buildWork, closingFrom, type OpenPr, type WorkIssue } from '../src/core/work.ts';
 import { lanePrBoxes, laneBox, emptyEventsState, type EventLane } from '../src/core/agents.ts';
 import { buildSnapshot } from '../src/core/snapshot.ts';
 import { parseBuildUnits, type Audit, type Flow } from '../src/core/plan.ts';
@@ -527,6 +527,94 @@ const prFrom = (key: string, body: string): Parameters<typeof buildWork>[0]['prs
     issueKeys: [],
   };
 };
+
+describe('an issue and a retained PR share a qualified key', () => {
+  const key = 'Acme/app#81501';
+  const other = 'Acme/site#81501';
+  const ticketProject: Project = {
+    ...project,
+    repos: ['Acme/app', 'Acme/site'],
+    progress: {
+      basis: 'ticket-count',
+      repositories: {},
+      issues: { [key]: 'tasks', [other]: 'fix' },
+    },
+  };
+  const issues = {
+    [key]: issue(key, ''),
+    [other]: issue(other, ''),
+    'Acme/app#81502': issue('Acme/app#81502', ''),
+    'Acme/app#81503': issue('Acme/app#81503', ''),
+  };
+  const read = (maps: Record<string, string> = {}, onlyLastCloser = false) => {
+    const trackedMergedPrs = [
+      prFrom(key, 'Closes #81502'),
+      prFrom('Acme/app#81504', 'Example number #81501.'),
+      prFrom('Acme/app#81505', 'Example number #81501.\nCloses #81503'),
+    ];
+    const common = {
+      project: ticketProject,
+      nodes: snap.stages.flatMap((stage) => stage.nodes),
+      plan,
+      maps,
+      issues,
+    };
+    const ticketProgress = buildTicketProgress({
+      ...common,
+      closing: closingFrom({
+        ...common,
+        trackedMergedPrs,
+        closedBy: onlyLastCloser ? trackedMergedPrs.slice(-1) : trackedMergedPrs,
+      }),
+      at: '2026-10-16T01:00:00Z',
+      complete: true,
+      error: null,
+    })!;
+    const result = work(
+      issues,
+      [
+        prFrom('Acme/site#81506', 'For #81501.'),
+        prFrom('Acme/app#81507', 'For Acme/site#81501.'),
+        prFrom('Acme/app#81508', 'Section: fix\nFor #81501.'),
+        prFrom('Acme/app#81509', 'Ticket: #81501'),
+        { ...prFrom('Acme/app#81510', ''), issueKeys: [key] },
+      ],
+      { ...common, ticketProgress, trackedMergedPrs },
+    );
+    return { result, ticketProgress };
+  };
+
+  it('keeps the issue override off the PR and the tickets closed by unrelated PRs', () => {
+    const { ticketProgress } = read();
+    expect(ticketProgress.byNode['tasks']!.tickets.map((t) => t.key)).toEqual([key]);
+    expect(ticketProgress.unplaced.map((t) => t.key)).toEqual(['Acme/app#81502', 'Acme/app#81503']);
+  });
+
+  it('checks the whole PR inventory even when only some closing PRs are supplied', () => {
+    const { ticketProgress } = read({}, true);
+    expect(ticketProgress.unplaced.map((t) => t.key)).toContain('Acme/app#81503');
+  });
+
+  it('ignores ambiguous prose but keeps explicit tickets, native links and other repositories', () => {
+    const { result } = read();
+    expect(result.byNode['tasks']!.planning.build.map((p) => p.key)).toEqual([
+      'Acme/app#81509',
+      'Acme/app#81510',
+    ]);
+    expect(result.byNode['fix']!.planning.build.map((p) => p.key)).toEqual([
+      'Acme/site#81506',
+      'Acme/app#81507',
+      'Acme/app#81508',
+    ]);
+  });
+
+  it('uses the PR section map independently of the issue override in both readers', () => {
+    const { result, ticketProgress } = read({ [key]: 'fix' });
+    expect(result.byNode['fix']!.review.prs.map((p) => p.key)).toContain(key);
+    expect(ticketProgress.byNode['fix']!.tickets.map((t) => t.key)).toContain('Acme/app#81502');
+    expect(ticketProgress.byNode['tasks']!.tickets.map((t) => t.key)).toEqual([key]);
+  });
+});
 
 it("a PR linking a placed ticket in prose counts as that section's build", () => {
   const ticketProject: Project = {
