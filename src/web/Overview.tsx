@@ -213,7 +213,7 @@ export function Overview({
         {statsTab === 'scope' ? (
           <div className="overall-meters">
             <ProjectBar
-              label="Progress"
+              label={shown.progress.label}
               id="project:progress"
               model={shown.progress}
               tip={tip}
@@ -243,7 +243,7 @@ export function Overview({
                 {[
                   shown.momentum,
                   shown.bugs
-                    ? `${shown.bugs.open} open ${shown.bugs.open === 1 ? 'bug' : 'bugs'} · ${shown.bugs.fixed} fixed`
+                    ? `${shown.bugs.open} open ${shown.bugs.open === 1 ? 'bug' : 'bugs'} · ${shown.bugs.fixed} completed`
                     : null,
                 ]
                   .filter(Boolean)

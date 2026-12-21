@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Bar, type TipControls } from '../src/web/Bar.tsx';
 import { progressBar, reviewBar } from '../src/web/bar-models.ts';
-import { ticketsBar as ticketBar } from '../src/web/meters.ts';
+import { meters, ticketsBar as ticketBar } from '../src/web/meters.ts';
 import { cardTone } from '../src/web/interactions.ts';
 import {
   pendingTicketProgress,
@@ -72,7 +72,9 @@ describe('one bar for every source', () => {
   });
 
   it('moves ticket counts into the hover words and says when nothing is mapped', () => {
-    expect(ticketBar(design, progress, false, now).segments[0]!.words).toBe('69 done · 6 left');
+    expect(ticketBar(design, progress, false, now).segments[0]!.words).toBe(
+      '69/75 completed · 6 open',
+    );
     const empty = ticketBar(progress.byNode.empty, progress, false, now);
     expect(empty.segments.map((s) => s.words)).toEqual(['No tickets mapped']);
     expect(empty.segments[0]!.label).toBeNull();
@@ -86,7 +88,7 @@ describe('one bar for every source', () => {
       review: noReview(),
     });
     expect(none.pending).toBeNull();
-    expect(none.segments.map((s) => s.words)).toEqual(['No PRs to review yet']);
+    expect(none.segments.map((s) => s.words)).toEqual(['No tracked PRs']);
     expect(render(<Bar id="n" model={none} {...tips} />).textContent).toBe('');
     // An incomplete read is still pending.
     const unread = reviewBar({ ...scoped, review: { ...noReview(), complete: false } });
@@ -147,6 +149,12 @@ describe('one card rule on every map (#147)', () => {
     ]);
     const root = render(<Bar id="r" model={bar} {...tips} />);
     expect(root.querySelector('[data-k=unreviewed] .bar-label')).toBeNull();
+    expect(root.querySelector('[data-k=reviewed]')?.getAttribute('data-tip')).toBe(
+      'Changed lines · 36% on PRs with recorded approval',
+    );
+    expect(root.querySelector('[data-k=unreviewed]')?.getAttribute('aria-label')).toBe(
+      'Changed lines · 64% on PRs without qualifying approval',
+    );
   });
   it('dashes a ticket-count card with nothing done and nothing open, like a scope card', () => {
     const none = ticketCounts([ticket(1, false), ticket(2, false)], true);
@@ -175,3 +183,21 @@ function noReview() {
     prs: [],
   };
 }
+
+it('keeps legacy audit credit distinct from completion when live is unknown', () => {
+  const counts = ticketCounts(
+    [{ ...ticket(1, false), audit: { unit: 'U1', code: 0.5, asAt: at } }],
+    true,
+  );
+  const bars = meters({
+    tickets: { ...progress, byNode: { design: counts }, totals: counts },
+    sections: null,
+    work: undefined,
+    failed: false,
+    now,
+  });
+  expect(bars.progress.segments[0]?.words).toBe(
+    'Estimated build 50% · Live unknown · 50% from the audit · Release unverified',
+  );
+  expect(bars.tickets?.segments[0]?.words).toBe('0/1 completed · 1 open');
+});

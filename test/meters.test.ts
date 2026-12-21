@@ -98,7 +98,7 @@ describe('one meters module (#207)', () => {
       ['planned', 'rest', 50],
     ]);
     expect(m.progress.segments[0]!.words).toBe(
-      'Live 13% · Built 50% · 50% to go · 25% from the audit',
+      'Estimated build 50% · Recorded live 13% (some unknown) · 25% from the audit · Release unverified',
     );
   });
   it('labels both live and built: live its share, built the whole built figure (18 Oct 2026)', () => {
@@ -129,8 +129,24 @@ describe('one meters module (#207)', () => {
   });
   it('Tickets counts build tickets done and left, never bugs or questions', () => {
     const m = meters({ tickets: census(), work, sections: ['build'], failed: false, now });
-    expect(m.tickets?.segments[0]!.words).toBe('1 done · 3 left · 1 absorbed');
+    expect(m.tickets?.segments[0]!.words).toBe(
+      '1/4 counted complete (1 direct, 0 via parent) · 2 open · 1 absorbed',
+    );
     expect(m.tickets?.meter).toBe(25);
+  });
+  it('excludes absorbed and dropped bugs from both direct bug counts', () => {
+    const aside = { labels: ['bug'], state: 'CLOSED', stateReason: 'DUPLICATE' };
+    const tickets = census([
+      issue(8, { ...aside, absorbedInto: 'Example/app#5' }),
+      issue(9, { ...aside, absorbedInto: 'Example/app#6' }),
+      issue(10, aside),
+    ]);
+    for (const sections of [['build'], null]) {
+      expect(meters({ tickets, work, sections, failed: false, now }).bugs).toEqual({
+        open: 1,
+        fixed: 1,
+      });
+    }
   });
   it('counts open bugs with the fixed count, and a momentum line', () => {
     const m = meters({ tickets: census(), work, sections: ['build'], failed: false, now });
@@ -179,7 +195,7 @@ describe('one meters module (#207)', () => {
       error: null,
     })!;
     const m = meters({ tickets: plain, work, sections: null, failed: false, now });
-    expect(m.progress.segments[0]!.words).toBe('Live unknown · Built 50% · 50% to go');
+    expect(m.progress.segments[0]!.words).toBe('Ticket completion 50% · Live unknown');
     expect(m.progress.segments.map((s) => s.tone)).toEqual(['completed', 'rest']);
     const scope = meters({ tickets: undefined, work, sections: ['build'], failed: false, now });
     expect(scope.tickets).toBeNull();
@@ -218,4 +234,12 @@ describe('the card colour rule (#207)', () => {
     expect(cardTone(undefined, { total: 10, completed: 0, pct: 88, livePct: 80 })).toBe('started');
     expect(cardTone(undefined, { total: 10, completed: 0, pct: 0, livePct: 0 })).toBe('unstarted');
   });
+});
+
+it('distinguishes missing live scores from a recorded zero', () => {
+  const loose = census([issue(1)]);
+  const bar = meters({ tickets: loose, work, sections: ['build'], failed: false, now }).progress;
+  expect(bar.meter).toBe(loose.totals.pct);
+  expect(bar.segments[0]?.words).toContain('Live unknown');
+  expect(bar.segments[0]?.words).not.toContain('Recorded live 0%');
 });

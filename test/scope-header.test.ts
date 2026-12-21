@@ -115,13 +115,13 @@ it('shows Progress, Tickets and Review as shared bars on Project scope, with ope
     expect(await rows.locator('.ml').allTextContents()).toEqual(['Progress', 'Tickets', 'Review']);
     expect(await rows.locator('.bar').count()).toBe(3);
     expect(await rows.nth(0).locator('.bar').getAttribute('aria-label')).toContain(
-      'Live unknown · Built 75% · 25% to go',
+      'Ticket completion 75% · Live unknown',
     );
     expect(await rows.nth(1).locator('.bar').getAttribute('aria-label')).toBe(
-      'Tickets · 3 done · 1 left',
+      'Tickets · 3/4 completed · 1 open',
     );
     expect(await page.locator('.overall-meters .momentum').textContent()).toContain(
-      '0 open bugs · 5 fixed',
+      '0 open bugs · 5 completed',
     );
     expect(await page.locator('.overall-meters .mb').count()).toBe(0);
   } finally {
@@ -140,7 +140,7 @@ it('draws Progress, Tickets and Review on every card and stage; fixed bugs never
         expect(titles).toEqual(['Progress', 'Tickets', 'Review']);
     expect(await page.locator('.bugs-bar').count()).toBe(0);
     expect(await page.locator('#n-found .open-bugs').textContent()).toBe('0 open bugs');
-    expect(await page.locator('#n-found .open-bugs').getAttribute('title')).toBe('5 fixed');
+    expect(await page.locator('#n-found .open-bugs').getAttribute('title')).toBe('5 completed');
     expect(await page.locator('#n-found').getAttribute('data-progress')).not.toBe('live90');
   } finally {
     await context.close();
@@ -205,7 +205,7 @@ it('shows a header bar tooltip on focus, above the map viewport', async () => {
     await page.getByRole('button', { name: 'Project scope', exact: true }).click();
     await page.locator('.overall-meters .ticket-bar [data-k=completed]').focus();
     const tooltip = page.locator('#scope-tooltip');
-    expect(await tooltip.textContent()).toContain('3 done');
+    expect(await tooltip.textContent()).toContain('3/4 completed');
     expect(await tooltip.isVisible()).toBe(true);
   } finally {
     await context.close();
@@ -217,7 +217,7 @@ it('updates an open bar tooltip when the snapshot refreshes', async () => {
   try {
     const anchor = page.locator('#n-found .ticket-bar [data-k=completed]');
     await anchor.focus();
-    expect(await page.locator('#scope-tooltip').textContent()).toContain('3 done');
+    expect(await page.locator('#scope-tooltip').textContent()).toContain('3/4 completed');
     // The next read (served as JSON when requested) has one ticket done.
     const reopened = structuredClone(tickets);
     for (const t of reopened.slice(1)) Object.assign(t, { state: 'OPEN', stateReason: null });
@@ -225,7 +225,9 @@ it('updates an open bar tooltip when the snapshot refreshes', async () => {
     live.ticketProgress.byNode['found'] = fewer;
     live.ticketProgress.totals = fewer;
     await page.clock.fastForward(60_000);
-    await expect.poll(() => page.locator('#scope-tooltip').textContent()).toContain('1 done');
+    await expect
+      .poll(() => page.locator('#scope-tooltip').textContent())
+      .toContain('1/4 completed');
   } finally {
     await context.close();
   }

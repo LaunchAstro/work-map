@@ -6,7 +6,6 @@
 
 import type { Snapshot } from '../core/contract.ts';
 import {
-  asideWords,
   selectedTicketCounts,
   statusOf,
   ticketProgressCurrent,
@@ -14,6 +13,7 @@ import {
   type TicketProgress,
 } from '../core/ticket-progress.ts';
 import { pendingBar, progressBar, reviewBar, shown, visible, type BarModel } from './bar-models.ts';
+import { directCounts, ticketWords } from './words.ts';
 import type { MeterData } from './stage.ts';
 
 export interface MeterSet {
@@ -21,7 +21,7 @@ export interface MeterSet {
   /** Build tickets done and left; null on a map without a ticket census. */
   readonly tickets: BarModel | null;
   readonly review: BarModel;
-  /** Open bug tickets, and how many are fixed, for the footer; null without a current census. */
+  /** Open and directly completed bug tickets, for the footer; null without a current census. */
   readonly bugs: { readonly open: number; readonly fixed: number } | null;
   /** "+4 tickets this week" or "nothing moved in 9 days"; null when there is nothing to go on. */
   readonly momentum: string | null;
@@ -81,15 +81,29 @@ export function ticketProgressBar(
   const live = counts.livePct ?? null;
   const weight = counts.weight ?? 0;
   const from = (part: number | undefined): number => (weight && part ? (part / weight) * 100 : 0);
+  const estimated = live !== null || counts.tickets.some((t) => t.audit);
+  // Loose tickets add zero to live even when there is no recorded score.
+  const scored = counts.tickets.filter((t) => t.share?.by).length;
+  const liveWords =
+    live === null || !scored
+      ? 'Live unknown'
+      : `Recorded live ${shown(live)}${scored < counts.total ? ' (some unknown)' : ''}`;
+  const audit = from(live === null ? counts.audited : counts.fromAudit);
   const sources = [
-    from(counts.fromAudit) ? `${shown(from(counts.fromAudit))} from the audit` : '',
+    audit ? `${shown(audit)} from the audit` : '',
     from(counts.fromLuna) ? `${shown(from(counts.fromLuna))} from earlier re-checks` : '',
   ].filter(Boolean);
-  const words = `${live === null ? 'Live unknown' : `Live ${shown(live)}`} · Built ${shown(built)} · ${shown(100 - built)} to go${sources.length ? ` · ${sources.join(' · ')}` : ''}${empty}`;
+  const words =
+    [
+      estimated ? `Estimated build ${shown(built)}` : `Ticket completion ${shown(built)}`,
+      liveWords,
+      ...sources,
+      ...(estimated ? ['Release unverified'] : []),
+    ].join(' · ') + empty;
   const liveShare = live === null ? 0 : Math.min(live, built);
   return {
     kind: 'progress',
-    label: 'Progress',
+    label: estimated ? 'Estimate' : 'Progress',
     pending: null,
     meter: built,
     segments: visible([
@@ -117,7 +131,7 @@ export function ticketsBar(
 ): BarModel {
   const done = counts?.completed ?? 0;
   const total = counts?.total ?? 0;
-  const words = `${total ? `${done} done · ${total - done} left` : 'No tickets mapped'}${asideWords(counts && { ...counts, audited: 0 })}${counts?.unknown ? ` · ${counts.unknown} closure unknown` : ''}`;
+  const words = counts?.tickets.length ? ticketWords(counts) : 'No tickets mapped';
   if (!countable(counts, progress, failed, now, sections))
     return pendingBar('tickets', `${words} · census pending`);
   const share = total ? (done / total) * 100 : 0;
@@ -196,16 +210,17 @@ export function meters(input: {
       ? selectedTicketCounts(tickets, sections, 'bugs')
       : tickets.bugs.totals
     : undefined;
+  const bugs =
+    bugCounts && countable(bugCounts, tickets, failed, now, sections)
+      ? directCounts(bugCounts)
+      : null;
   const own = sections ?? Object.keys(tickets.byNode);
   const emptySections = own.length > 1 ? own.filter((id) => !tickets.byNode[id]?.total).length : 0;
   return {
     progress: ticketProgressBar(counts, tickets, failed, now, sections, emptySections),
     tickets: ticketsBar(counts, tickets, failed, now, sections),
     review,
-    bugs:
-      bugCounts && countable(bugCounts, tickets, failed, now, sections)
-        ? { open: bugCounts.total - bugCounts.completed, fixed: bugCounts.completed }
-        : null,
+    bugs: bugs ? { open: bugs.open, fixed: bugs.completed } : null,
     momentum: momentum(counts, input.lastMerge ?? null, now),
   };
 }

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import { TicketDetails } from '../src/web/TicketProgress.tsx';
+import { DaysLeft, TicketDetails } from '../src/web/TicketProgress.tsx';
 import { Bar } from '../src/web/Bar.tsx';
-import { ticketsBar as ticketBar } from '../src/web/meters.ts';
+import { meters, ticketsBar as ticketBar } from '../src/web/meters.ts';
 import {
   currentTicketProgress,
   pendingTicketProgress,
@@ -125,7 +125,7 @@ it('aggregates unique counts across unequal and empty sections and refuses incon
 it('checks whole and selected section Sync against refreshed issue evidence', () => {
   expect(ticketSyncOutcome({ ticketProgress: progress }, null, at, now)).toMatchObject({
     status: 'complete',
-    message: 'Ticket census · 1/2 completed',
+    message: 'Ticket census · 1/2 completed · 1 open',
   });
   expect(ticketSyncOutcome({ ticketProgress: progress }, 'small', at, now).message).toContain(
     'Shared ticket census refreshed; selected section · 1/1',
@@ -178,13 +178,13 @@ it('acknowledges fresh ticket evidence while separately reporting incomplete PR 
     expect(outcome.status).toBe('paused');
     expect(outcome.message).toContain(
       section === null
-        ? 'Ticket census · 1/2 completed'
+        ? 'Ticket census · 1/2 completed · 1 open'
         : 'Shared ticket census refreshed; selected section · 1/1 completed',
     );
     expect(outcome.message).toContain('Other sources pending · Planning read is incomplete');
   }
 });
-it('details list a scope’s bugs as fixed out of found, and the questions left out (#88)', () => {
+it('details list a scope’s bugs by their own GitHub state, and the questions left out (#88)', () => {
   const bug = { ...open, key: 'Example/app#3', url: 'https://github.com/Example/app/issues/3' };
   const question = {
     ...done,
@@ -204,7 +204,7 @@ it('details list a scope’s bugs as fixed out of found, and the questions left 
     />,
   );
   expect(root.textContent).toContain('Bugs1');
-  expect(root.textContent).toContain('0/1 fixed');
+  expect(root.textContent).toContain('0 completed · 1 open');
   expect(root.textContent).toContain('Questions left out1');
   expect([...root.querySelectorAll('a')].map((a) => a.href)).toContain(question.url);
   expect(root.textContent).toContain('0 not on the map');
@@ -253,7 +253,7 @@ it('the Bugs details name absorbed and dropped bugs (#189)', () => {
   root.innerHTML = renderToStaticMarkup(
     <TicketDetails counts={counts} bugs={bugs} progress={progress} failed={false} now={now} />,
   );
-  expect(root.textContent).toContain('1/2 fixed · 1 absorbed · 1 dropped');
+  expect(root.textContent).toContain('0 completed · 1 open · 1 absorbed · 1 dropped');
 });
 it('a ticket Sync names absorbed and dropped tickets beside the completed fraction (#189)', () => {
   const small = ticketCounts([done, absorbedTicket, droppedTicket], true);
@@ -263,9 +263,52 @@ it('a ticket Sync names absorbed and dropped tickets beside the completed fracti
     totals: ticketCounts([done, absorbedTicket, droppedTicket, open], true),
   };
   expect(ticketSyncOutcome({ ticketProgress: p }, null, at, now).message).toBe(
-    'Ticket census · 2/3 completed · 1 absorbed · 1 dropped',
+    'Ticket census · 2/3 counted complete (1 direct, 1 via parent) · 1 open · 1 absorbed · 1 dropped',
   );
   expect(ticketSyncOutcome({ ticketProgress: p }, 'small', at, now).message).toBe(
-    'Shared ticket census refreshed; selected section · 2/2 completed · 1 absorbed · 1 dropped',
+    'Shared ticket census refreshed; selected section · 2/2 counted complete (1 direct, 1 via parent) · 0 open · 1 absorbed · 1 dropped',
+  );
+});
+
+it('keeps full historical credit apart from open work, closures and release evidence', () => {
+  const share = { unit: 'U1', by: 'deep' as const, at, weight: 2, built: 1, live: 0 };
+  const weighted = ticketCounts(
+    [
+      { ...open, share },
+      {
+        ...absorbedTicket,
+        section: open.section,
+        absorbedInto: open.key,
+        follows: { parent: open.key, state: 'OPEN', stateReason: null, note: null },
+        share,
+      },
+      { ...droppedTicket, section: open.section },
+    ],
+    true,
+  );
+  const tickets = { ...progress, byNode: { large: weighted }, totals: weighted };
+  const summary = '0/2 counted complete (0 direct, 0 via parent) · 1 open · 1 absorbed · 1 dropped';
+  for (const sections of [['large'], ['large', 'large'], null]) {
+    const bars = meters({ tickets, sections, work: undefined, now, failed: false });
+    expect(bars.progress.meter).toBe(100);
+    expect(bars.progress.segments[0]?.words).toBe(
+      'Estimated build 100% · Recorded live 0% · 100% from earlier re-checks · Release unverified',
+    );
+    expect(bars.tickets?.meter).toBe(0);
+    expect(bars.tickets?.segments[0]?.words).toBe(summary);
+  }
+  const root = document.createElement('div');
+  root.innerHTML = renderToStaticMarkup(
+    <>
+      <DaysLeft counts={weighted} />
+      <TicketDetails counts={weighted} progress={tickets} failed={false} now={now} />
+    </>,
+  );
+  expect(root.textContent).toContain('Est. <1 day left');
+  expect(root.textContent).toContain(summary);
+  expect(root.textContent).not.toContain('by audit');
+  expect(root.textContent).toContain('reviewer independence');
+  expect(ticketSyncOutcome({ ticketProgress: tickets }, null, at, now).message).toBe(
+    'Ticket census · ' + summary,
   );
 });
