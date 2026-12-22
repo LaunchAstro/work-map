@@ -94,6 +94,8 @@ export interface SectionWork {
     url: string;
     section: string | null;
     ticket: string;
+    /** #3441: the transferred source pair this prerequisite was carried from; absent for direct links. */
+    origin?: string;
   }[];
   /** Configured spec documents; found is null until the collector has checked the default branch. */
   readonly specDocuments?: readonly {
@@ -249,8 +251,24 @@ export function closingFrom(
   };
 }
 
+/** Each ticket's section in a census; null where it sits on none. */
+const sectionsOf = (progress: TicketProgress | undefined): Map<string, string | null> =>
+  new Map(
+    [
+      ...(progress?.totals.tickets ?? []),
+      ...(progress?.bugs?.totals.tickets ?? []),
+      ...(progress?.skipped ?? []),
+      ...(progress?.outside ?? []),
+      ...(progress?.unplaced ?? []),
+    ].map((ticket) => [ticket.key, ticket.section]),
+  );
+
 export function buildWork(input: {
   historical?: ReadonlySet<string> | undefined;
+  /** #3441: each resolved transfer's source and its active owner. */
+  transfers?: ReadonlyMap<string, string> | undefined;
+  /** #3441: the census before transfers, used only to attribute PRs written against the source. */
+  prInventory?: TicketProgress | undefined;
   project: Project;
   ticketProgress?: TicketProgress | undefined;
   plan: Plan;
@@ -276,19 +294,18 @@ export function buildWork(input: {
   const planningSections = new Set(project.planningSections ?? []);
   const owner = new Map(nodes.flatMap((n) => n.units.map((u) => [u.id, n.id] as const)));
   const matcher = idMatcher([...Object.keys(plan.units), ...Object.keys(plan.tickets)]);
-  const ticketSections = new Map(
-    [
-      ...(input.ticketProgress?.totals.tickets ?? []),
-      ...(input.ticketProgress?.bugs?.totals.tickets ?? []),
-      ...(input.ticketProgress?.skipped ?? []),
-      ...(input.ticketProgress?.outside ?? []),
-      ...(input.ticketProgress?.unplaced ?? []),
-    ].map((ticket) => [ticket.key, ticket.section]),
-  );
-  const placement = (k: string): string | null =>
-    input.ticketProgress && issues[k]
-      ? (ticketSections.get(k) ?? null)
-      : (issueBox(k, issues, maps, boxes, plan, owner, matcher)?.box ?? null);
+  const placementIn =
+    (sections: ReadonlyMap<string, string | null>) =>
+    (k: string): string | null =>
+      input.ticketProgress && issues[k]
+        ? (sections.get(k) ?? null)
+        : (issueBox(k, issues, maps, boxes, plan, owner, matcher)?.box ?? null);
+  const placement = placementIn(sectionsOf(input.ticketProgress));
+  // A transfer moves ticket ownership, not the history of PRs that named the source (#3441).
+  const prPlacement = input.prInventory ? placementIn(sectionsOf(input.prInventory)) : placement;
+  const sourcesOf = new Map<string, string[]>();
+  for (const [source, target] of input.transfers ?? [])
+    sourcesOf.set(target, [...(sourcesOf.get(target) ?? []), source]);
   // The sections each map's descendant tickets sit in. A map whose tickets span several sections
   // is an umbrella: it ticks a section's map step, or lends it a spec, only when placed there (#102).
   const under = new Map<string, Set<string>>();
@@ -309,9 +326,30 @@ export function buildWork(input: {
   };
   const place = prPlacer(input);
   const placePr = (p: OpenPr): { box: string | undefined | null; inferred: boolean } =>
-    place(p, placement);
+    place(p, prPlacement);
   const byNode: Record<string, SectionWork> = {};
   const wires: Wire[] = [];
+  /** Native links plus the keys in a "Blocked by" section of the body. */
+  const prerequisites = (i: WorkIssue): WorkIssue['blockedBy'][number][] => {
+    const deps = [...i.blockedBy];
+    const body =
+      /^[ \t]*(?:#+[ \t]*)?Blocked by[ \t]*:?[ \t]*\n?([\s\S]*?)(?=\n[ \t]*#{1,6}[ \t]+|(?![\s\S]))/im.exec(
+        i.body,
+      )?.[1];
+    const textKeys = new Set<string>();
+    for (const m of (body ?? '').matchAll(
+      /https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/issues\/\d+|(?:[A-Za-z0-9-]+\/)?[A-Za-z0-9._-]+#\d+|#\d+/g,
+    )) {
+      const key = issueKey(m[0], i.key.split('#')[0] ?? project.productRepo);
+      if (key) textKeys.add(key);
+    }
+    for (const key of textKeys) {
+      const dep = issues[key];
+      if (dep && !deps.some((d) => d.key === key))
+        deps.push({ key, title: dep.title, url: dep.url, state: dep.state });
+    }
+    return deps;
+  };
   const placedPrs = new Set<string>();
   for (const n of nodes) {
     const here = Object.values(issues).filter((i) => placement(i.key) === n.id);
@@ -421,23 +459,30 @@ export function buildWork(input: {
       }));
     const blockers: SectionWork['blockers'][number][] = [];
     for (const i of here.filter((candidate) => candidate.state === 'OPEN')) {
-      const deps = [...i.blockedBy];
-      const body =
-        /^[ \t]*(?:#+[ \t]*)?Blocked by[ \t]*:?[ \t]*\n?([\s\S]*?)(?=\n[ \t]*#{1,6}[ \t]+|(?![\s\S]))/im.exec(
-          i.body,
-        )?.[1];
-      const textKeys = new Set<string>();
-      for (const m of (body ?? '').matchAll(
-        /https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/issues\/\d+|(?:[A-Za-z0-9-]+\/)?[A-Za-z0-9._-]+#\d+|#\d+/g,
-      )) {
-        const key = issueKey(m[0], i.key.split('#')[0] ?? project.productRepo);
-        if (key) textKeys.add(key);
-      }
-      for (const key of textKeys) {
+      // #3441: a link to a transferred source points at its active owner, and an open transferred
+      // source keeps its open prerequisites on its owner. Self and resolved edges drop. Each
+      // identity is kept once: untransferred direct links first, then projected, then carried.
+      const deps: (WorkIssue['blockedBy'][number] & { origin?: string })[] = [];
+      const add = (d: WorkIssue['blockedBy'][number], origin: string | null): void => {
+        if ((issues[d.key]?.state ?? d.state) !== 'OPEN') return;
+        const key = input.transfers?.get(d.key) ?? d.key;
+        if (key === i.key || deps.some((x) => x.key === key)) return;
+        if (key === d.key && origin === null) return void deps.push(d);
         const dep = issues[key];
-        if (dep && !deps.some((d) => d.key === key))
-          deps.push({ key, title: dep.title, url: dep.url, state: dep.state });
-      }
+        deps.push({
+          key,
+          title: dep?.title ?? d.title,
+          url: dep?.url ?? d.url,
+          state: dep?.state ?? d.state,
+          origin: origin ?? `${i.key} waits on ${d.key}`,
+        });
+      };
+      const direct = prerequisites(i);
+      for (const d of direct) if (!input.transfers?.has(d.key)) add(d, null);
+      for (const d of direct) if (input.transfers?.has(d.key)) add(d, null);
+      for (const source of sourcesOf.get(i.key) ?? [])
+        if (issues[source]?.state === 'OPEN')
+          for (const d of prerequisites(issues[source])) add(d, `${source} waits on ${d.key}`);
       for (const d of deps.filter(
         (dependency) => (issues[dependency.key]?.state ?? dependency.state) === 'OPEN',
       )) {

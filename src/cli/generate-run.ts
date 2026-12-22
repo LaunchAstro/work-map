@@ -218,6 +218,16 @@ function prepareSnapshot(
   const work = buildWork({
     ticketProgress,
     historical: transfers?.historical,
+    ...(bindings && transfers
+      ? {
+          transfers: new Map(
+            bindings.transfers
+              .filter((t) => transfers.historical.has(t.source))
+              .map((t) => [t.source, t.target] as const),
+          ),
+          prInventory: inventory,
+        }
+      : {}),
     project,
     plan: files.plan,
     nodes,
