@@ -10,6 +10,7 @@ import { closedAside } from './absorption.ts';
 import { sectionKey, type UnitScore, type UnitScores } from './unit-scores.ts';
 
 export interface ProgressTicket {
+  readonly labels?: readonly string[] | undefined;
   readonly key: string;
   readonly title: string;
   readonly url: string;
@@ -54,6 +55,7 @@ export interface Absorption {
   readonly note: string | null;
 }
 const TicketSchema: z.ZodType<ProgressTicket> = z.strictObject({
+  labels: z.array(z.string()).optional(),
   key: z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#[1-9]\d*$/),
   title: z.string(),
   url: z.url().refine((url) => /^https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/[1-9]\d*$/.test(url)),
@@ -315,6 +317,7 @@ function sectionShares(
 const named = <T>(table: Readonly<Record<string, T>> | undefined, name: string): T | undefined =>
   table && Object.hasOwn(table, name) ? table[name] : undefined;
 export function buildTicketProgress(input: {
+  historical?: ReadonlySet<string>;
   project: Project;
   nodes: readonly Pick<NodeView, 'id' | 'units'>[];
   plan: Plan;
@@ -408,7 +411,9 @@ export function buildTicketProgress(input: {
     return parent ? { section: parent.section, mapping: `${key} parent: ${parent.mapping}` } : null;
   };
   const census = (key: string): WorkIssue | undefined =>
-    input.project.repos.includes(key.split('#')[0] ?? '') ? input.issues[key] : undefined;
+    !input.historical?.has(key) && input.project.repos.includes(key.split('#')[0] ?? '')
+      ? input.issues[key]
+      : undefined;
   const unsettled = new Set<string>();
   const aside = (issue: WorkIssue): Pick<ProgressTicket, 'absorbedInto' | 'follows'> => {
     const chain = followChain(issue, census);
@@ -510,7 +515,8 @@ export function buildTicketProgress(input: {
   const unitOf = (t: ProgressTicket): string | null =>
     (unitPattern && unitPattern.exec(input.issues[t.follows?.parent ?? t.key]?.title ?? '')?.[1]) ||
     null;
-  const placedAll = byMaps.map(placeUnmapped);
+  // Resolve overrides and closing PRs against the whole inventory before splitting weights.
+  const placedAll = byMaps.map(placeUnmapped).filter((t) => !input.historical?.has(t.key));
   const shareable = new Set(
     placedAll.filter((t) => kind.get(t.key) === 'work' && statusOf(t) !== 'dropped'),
   );
@@ -546,7 +552,9 @@ export function buildTicketProgress(input: {
       ? { ...t, share: shareOf(t) }
       : bySection.has(t)
         ? { ...t, share: bySection.get(t)! }
-        : t;
+        : input.historical && kind.get(t.key) === 'bug' && input.issues[t.key]?.contextComplete
+          ? { ...t, labels: input.issues[t.key]!.labels }
+          : t;
   const all = placedAll.map(withShare);
   const skipped = all.filter((t) => kind.get(t.key) === 'question');
   const tickets = all.filter((t) => kind.get(t.key) !== 'question');

@@ -19,6 +19,7 @@ import type { Project } from '../readers/project.ts';
 
 export type BuildState = 'live' | 'merged' | 'built' | 'planned';
 export interface WorkIssue extends IssueInfo {
+  readonly nodeId?: string;
   readonly key: string;
   readonly url: string;
   readonly state: string;
@@ -249,6 +250,7 @@ export function closingFrom(
 }
 
 export function buildWork(input: {
+  historical?: ReadonlySet<string> | undefined;
   project: Project;
   ticketProgress?: TicketProgress | undefined;
   plan: Plan;
@@ -365,6 +367,7 @@ export function buildWork(input: {
         .filter((i) => i.labels.includes(project.ticketConventions.mapLabel))
         .map(issueLink),
       tickets: here
+        .filter((i) => !input.historical?.has(i.key))
         .filter(
           (i) =>
             i.labels.some((label) =>

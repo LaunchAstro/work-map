@@ -21,6 +21,7 @@ import { homedir } from 'node:os';
 import { readProject } from '../readers/project.ts';
 import { refreshWork, emptyWorkCache, type WorkCache } from '../readers/work-github.ts';
 import { readSourceFindings } from '../readers/source-findings.ts';
+import { readBindings, resolveTransfers, outcomeBriefs } from '../core/outcomes.ts';
 import { buildTicketProgress } from '../core/ticket-progress.ts';
 import { classificationEnabled, classifyTickets } from '../core/ticket-classification.ts';
 import { buildWork, closingFrom, withWork } from '../core/work.ts';
@@ -80,6 +81,10 @@ const { values, positionals } = parseArgs({
 const data = resolve(values.data);
 if (!values.project) throw new Error('Pass --project CONFIG or set WORK_MAP_PROJECT');
 const { project, root: repoRoot } = readProject(values.project, values['repo-root']);
+const bindings =
+  positionals[0] === 'agents'
+    ? null
+    : readBindings(readJson<unknown>(join(data, 'outcome-briefs.json'), null), project);
 const mappingPath = resolve(repoRoot, project.files.mapping);
 const sectionPath = resolve(repoRoot, project.files.sections);
 /** The sections that own at least one path glob; nothing without a section map. */
@@ -149,7 +154,7 @@ function writeSnapshot(cache: GithubCache): void {
     lanePrefix: project.lanePrefix,
     repository: project.productRepo,
   });
-  const ticketProgress = buildTicketProgress({
+  const census: Parameters<typeof buildTicketProgress>[0] = {
     project,
     plan: files.plan,
     nodes,
@@ -187,9 +192,24 @@ function writeSnapshot(cache: GithubCache): void {
     complete: workCache.issueCensus?.complete ?? false,
     error:
       workCache.issueCensus?.error ?? (workCache.issueCensus ? null : 'Full issue census pending'),
-  });
+  };
+  const inventory = buildTicketProgress(census);
+  const transfers =
+    bindings && inventory
+      ? resolveTransfers(bindings.transfers, project, workCache.issues, inventory)
+      : null;
+  const ticketProgress = transfers
+    ? buildTicketProgress({
+        ...census,
+        historical: transfers.historical,
+        ...(transfers.unresolved.length
+          ? { complete: false, error: 'Unresolved transfers, check history' }
+          : {}),
+      })
+    : inventory;
   const work = buildWork({
-    ticketProgress,
+    ticketProgress: inventory,
+    historical: transfers?.historical,
     project,
     plan: files.plan,
     nodes,
@@ -222,6 +242,19 @@ function writeSnapshot(cache: GithubCache): void {
     withWork(
       {
         ...snap,
+        ...(bindings && transfers && ticketProgress
+          ? {
+              outcomeBriefs: outcomeBriefs(
+                bindings,
+                transfers,
+                nodes,
+                workCache,
+                work,
+                ticketProgress,
+                !!cache.lastRun?.error,
+              ),
+            }
+          : {}),
         generatedAt: new Date().toISOString(),
         mapGaps,
         title: project.title,
@@ -380,6 +413,7 @@ async function github(): Promise<void> {
     ? await refreshWork({
         project,
         cache: oldWork,
+        verifyTransfers: !!bindings,
         run: tagged('cards'),
         now: new Date(),
         scope: scope === 'full' ? 'all' : 'changed',

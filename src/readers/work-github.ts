@@ -23,6 +23,7 @@ const issueLink = z.object({
   repository: repoNode,
 });
 const IssueSchema = issueLink.extend({
+  id: z.string().optional(),
   body: z.string().nullable(),
   stateReason: z.string().nullable().optional(),
   updatedAt: z.string(),
@@ -205,6 +206,7 @@ function workIssue(i: z.infer<typeof IssueSchema>): WorkIssue {
   });
   return {
     key,
+    ...(i.id ? { nodeId: i.id } : {}),
     title: i.title,
     body: i.body ?? '',
     url: i.url,
@@ -428,6 +430,7 @@ export async function probeChanges(input: {
 }
 
 export async function refreshWork(input: {
+  verifyTransfers?: boolean;
   project: Project;
   cache: WorkCache;
   run: (args: readonly string[]) => Promise<string>;
@@ -450,6 +453,7 @@ export async function refreshWork(input: {
   const { project, run, now } = input;
   const floor = Math.max(MIN_FLOOR, input.floor ?? MIN_FLOOR);
   const old = input.cache.project === project.id ? input.cache : emptyWorkCache(project.id);
+  const issueFields = input.verifyTransfers ? 'id ' + ISSUE_FIELDS : ISSUE_FIELDS;
   const ticketCount = project.progress?.basis === 'ticket-count';
   // A changed-only read needs a complete earlier read of every repository to build on.
   const marked = (repository: string): boolean =>
@@ -541,7 +545,12 @@ export async function refreshWork(input: {
       const census = old.issueCensus?.repositories?.[repository];
       const fullAt = Date.parse(census?.fullAt ?? '');
       const issueThrough = Date.parse(census?.through ?? '');
+      // An updated-since query cannot prove absence or detect a reused repository.
+      // Recheck both inventories on Sync only. About three points per 100 issues.
+      const verify =
+        input.verifyTransfers && [project.roadmapRepo, project.productRepo].includes(repository);
       const incrementalCensus =
+        !verify &&
         old.issueCensus?.complete &&
         Number.isFinite(fullAt) &&
         Number.isFinite(issueThrough) &&
@@ -570,7 +579,7 @@ export async function refreshWork(input: {
       while (!done) {
         if (++pages > 300) throw new Error('GitHub collection page limit reached');
         if (remaining < floor) throw new Error(`GitHub reserve reached (${remaining} left)`);
-        const query = `query($owner:String!,$name:String!,$cursor:String) { rateLimit { cost remaining } repository(owner:$owner,name:$name) { issues(first:100,after:$cursor,orderBy:{field:UPDATED_AT,direction:DESC}) { pageInfo { hasNextPage endCursor } nodes { ${ISSUE_FIELDS} } } } }`;
+        const query = `query($owner:String!,$name:String!,$cursor:String) { rateLimit { cost remaining } repository(owner:$owner,name:$name) { issues(first:100,after:$cursor,orderBy:{field:UPDATED_AT,direction:DESC}) { pageInfo { hasNextPage endCursor } nodes { ${issueFields} } } } }`;
         const args = [
           'api',
           'graphql',
@@ -593,6 +602,8 @@ export async function refreshWork(input: {
             break;
           }
           const key = keyOf(i);
+          if (verify && (issues[key] || i.repository.nameWithOwner !== repository))
+            throw new Error('Conflicting issue census');
           issues[key] = workIssue(i);
         }
         if (
@@ -610,7 +621,8 @@ export async function refreshWork(input: {
           ticketCount && incrementalCensus ? new Date(fullAt).toISOString() : now.toISOString(),
       };
     }
-    censusFinished = true;
+    // An opted-in read commits the census and PR evidence together.
+    censusFinished = !input.verifyTransfers;
     for (const repository of project.repos) {
       const [owner = '', name = ''] = repository.split('/');
       let cursor: string | null = null;
@@ -724,7 +736,7 @@ export async function refreshWork(input: {
       if (++pages > 300 || remaining < floor)
         throw new Error('Spec membership read reserve reached');
       const [owner = '', name = ''] = repository.split('/');
-      const query = `query($owner:String!,$name:String!) { rateLimit { cost remaining } repository(owner:$owner,name:$name) { member: issue(number:${number}) { ${ISSUE_FIELDS} } } }`;
+      const query = `query($owner:String!,$name:String!) { rateLimit { cost remaining } repository(owner:$owner,name:$name) { member: issue(number:${number}) { ${issueFields} } } }`;
       const raw = JSON.parse(
         // oxlint-disable-next-line no-await-in-loop -- each read checks the remaining reserve
         await run([

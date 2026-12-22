@@ -192,6 +192,7 @@ export type TicketClassification = Readonly<Record<string, TicketClass>>;
 
 export interface Snapshot {
   readonly ticketClassification?: TicketClassification | undefined;
+  readonly outcomeBriefs?: readonly import('./outcomes.ts').SectionBrief[];
   readonly progressBasis?: 'estimated-scope' | 'ticket-count';
   readonly ticketProgress?: import('./ticket-progress.ts').TicketProgress | undefined;
   readonly loadingBay?: import('./loading-bay.ts').LoadingBay;
