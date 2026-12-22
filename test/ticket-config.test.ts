@@ -197,3 +197,23 @@ it('rejects uncovered severity labels and accepts exact or enclosing bug prefixe
     ).toBeTruthy();
   }
 });
+
+it('accepts private type lists of qualified keys, each key in one list only', () => {
+  const lists = ['bugIssues', 'majorBugIssues', 'minorBugIssues', 'otherIssues'];
+  for (const name of lists) {
+    expect(classifiedProject({ bugLabels: ['bug'], [name]: ['Example/app#10'] })).toMatchObject({
+      [name]: ['Example/app#10'],
+    });
+    expect(() => classifiedProject({ [name]: ['Example/app#10'] })).toThrow(/bugLabels/);
+    for (const key of ['#10', 'Example/app#0', 'Other/app#10'])
+      expect(() => classifiedProject({ bugLabels: ['bug'], [name]: [key] })).toThrow();
+  }
+  for (const [a, b] of [
+    ['featureIssues', 'bugIssues'],
+    ['majorBugIssues', 'minorBugIssues'],
+    ['otherIssues', 'majorBugIssues'],
+  ])
+    expect(() =>
+      classifiedProject({ bugLabels: ['bug'], [a!]: ['Example/app#3'], [b!]: ['Example/app#3'] }),
+    ).toThrow(/Example\/app#3/);
+});

@@ -182,3 +182,66 @@ it('counts each untyped direct completion once, excluding parents, bugs, asides 
     unknownCompleted: 1,
   });
 });
+
+it('types tickets from private key lists, lets an explicit label win and never guesses a new ticket', () => {
+  if (project.progress?.basis !== 'ticket-count') throw new Error('Ticket project required');
+  const typed: Project = {
+    ...project,
+    progress: {
+      ...project.progress,
+      featureIssues: [1, 2].map(key),
+      bugIssues: [3].map(key),
+      majorBugIssues: [4, 9].map(key),
+      minorBugIssues: [5, 10].map(key),
+      otherIssues: [6, 7].map(key),
+    },
+  };
+  const issues = Object.fromEntries(
+    [
+      issue(1, [], done),
+      issue(2, []),
+      issue(3, []),
+      issue(4, []),
+      issue(5, ['risk:high']),
+      issue(6, []),
+      issue(7, ['deliver:x']),
+      issue(8, []),
+      issue(9, ['deliver:y']),
+      issue(10, ['fault']),
+    ].map((item) => [item.key, item]),
+  );
+  const progress = buildTicketProgress({
+    project: typed,
+    plan: { units: {}, tickets: {}, unitIssues: {} },
+    nodes: [{ id: 'build', units: [] }],
+    maps: {},
+    issues,
+    complete: true,
+    at: '2026-10-01T00:00:00Z',
+    error: null,
+  })!;
+  const bugKeys = progress.bugs?.totals.tickets.map((t) => t.key).toSorted();
+  expect(bugKeys).toEqual([3, 4, 5, 10].map(key).toSorted());
+  expect(progress.totals.tickets.map((t) => t.key)).not.toContain(key(3));
+  const classes = classifyTickets(progress, issues, typed);
+  expect(classes).toMatchObject({
+    [key(1)]: 'feature',
+    [key(3)]: 'bug',
+    [key(4)]: 'major',
+    [key(5)]: 'major',
+    [key(6)]: 'other',
+    [key(7)]: 'feature',
+    [key(8)]: 'unknown',
+    [key(9)]: 'feature',
+    [key(10)]: 'minor',
+  });
+  expect(featureCounts(progress.totals, progress.bugs?.totals, classes)).toEqual({
+    completed: 1,
+    total: 4,
+    major: 2,
+    minor: 1,
+    unclassified: 1,
+    unknown: 1,
+    unknownCompleted: 0,
+  });
+});

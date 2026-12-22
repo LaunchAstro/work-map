@@ -126,6 +126,13 @@ it('keeps ordinary meters but leads opted-in cards with named functionality and 
     /Undo.*Sort.*Export.*Unblock export.*1 major.*1 minor.*2 unclassified/,
   );
 });
+it('grades an unlabelled open report from the private severity list, never over a label', () => {
+  const host = card({
+    outcomeBriefs: [brief],
+    ticketClassification: { [repo + '#5']: 'minor', [repo + '#3']: 'minor' },
+  });
+  assert.match(host.textContent, /Undo.*Sort.*1 major.*2 minor.*1 unclassified/);
+});
 it('lets outcome evidence replace feature meters when a project opts into both', () => {
   const classified = card({ ticketClassification: {} });
   assert(classified.querySelector('.feature-row'));

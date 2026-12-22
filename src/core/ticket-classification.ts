@@ -1,7 +1,7 @@
 import type { Project } from '../readers/project.ts';
 import { closedAside } from './absorption.ts';
 import type { TicketClass, TicketClassification } from './contract.ts';
-import { matches, type TicketProgress } from './ticket-progress.ts';
+import { matches, privateType, typeLists, type TicketProgress } from './ticket-progress.ts';
 import type { WorkIssue } from './work.ts';
 
 export function classificationEnabled(project: Project): boolean {
@@ -9,7 +9,7 @@ export function classificationEnabled(project: Project): boolean {
   return (
     rules?.basis === 'ticket-count' &&
     [
-      rules.featureIssues,
+      ...typeLists(rules),
       rules.featureLabels,
       rules.featureUnits,
       rules.majorBugLabels,
@@ -50,7 +50,8 @@ export function classifyTickets(
       ) ||
       idea.test(title) ||
       spec.test(title) ||
-      matches(labels, rules.otherLabels)
+      matches(labels, rules.otherLabels) ||
+      privateType(rules, row.key, labels) === 'other'
     ) {
       classes[row.key] = 'other';
       continue;
@@ -70,8 +71,18 @@ export function classifyTickets(
     const issue = issues[row.key];
     classes[row.key] = 'unknown';
     if (!issue?.contextComplete || issue.key !== row.key) continue;
-    const major = matches(issue.labels, rules.majorBugLabels);
-    const minor = matches(issue.labels, rules.minorBugLabels);
+    let major = matches(issue.labels, rules.majorBugLabels);
+    let minor = matches(issue.labels, rules.minorBugLabels);
+    // A severity label wins; with none, the private grade by key, then ungraded.
+    if (!major && !minor) {
+      const grade = rules.majorBugIssues?.includes(row.key)
+        ? 'major'
+        : rules.minorBugIssues?.includes(row.key)
+          ? 'minor'
+          : undefined;
+      major = grade === 'major';
+      minor = grade === 'minor';
+    }
     classes[row.key] = major === minor ? 'bug' : major ? 'major' : 'minor';
   }
   return classes;

@@ -111,7 +111,14 @@ export function reports(
         ? labels.filter((l) => typeof l === 'string' && l.startsWith('severity:'))
         : [],
     );
-    const level = levels.size === 1 ? String([...levels][0]).slice('severity:'.length) : '';
+    const graded = s.ticketClassification?.[t.key];
+    // A severity label wins; an unlabelled report takes its private grade by key.
+    const level =
+      levels.size === 1
+        ? String([...levels][0]).slice('severity:'.length)
+        : !levels.size && (graded === 'major' || graded === 'minor')
+          ? graded
+          : '';
     const name = /^[a-z0-9-]+$/i.test(level) ? level : 'unclassified';
     counts.set(name, (counts.get(name) ?? 0) + 1);
     const url =

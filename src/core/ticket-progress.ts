@@ -141,6 +141,44 @@ export const matches = (labels: readonly string[], patterns: readonly string[] =
   labels.some((label) =>
     patterns.some((p) => (p.endsWith('*') ? label.startsWith(p.slice(0, -1)) : label === p)),
   );
+type TicketCountSettings = Extract<NonNullable<Project['progress']>, { basis: 'ticket-count' }>;
+/** The private type lists, keyed by issue: feature, other, bug, major bug, minor bug. */
+export const typeLists = (settings: TicketCountSettings): (readonly string[])[] => [
+  settings.featureIssues ?? [],
+  settings.otherIssues ?? [],
+  settings.bugIssues ?? [],
+  settings.majorBugIssues ?? [],
+  settings.minorBugIssues ?? [],
+];
+export type PrivateType = 'feature' | 'other' | 'bug' | 'major' | 'minor';
+/**
+ * A ticket's type from the private lists, or undefined when its own labels already type it or no list
+ * names it. GitHub labels win: a bug, skip, feature or other label leaves the lists out.
+ */
+export function privateType(
+  settings: TicketCountSettings,
+  key: string,
+  labels: readonly string[],
+): PrivateType | undefined {
+  if (
+    [settings.bugLabels, settings.skipLabels, settings.featureLabels, settings.otherLabels].some(
+      (rule) => matches(labels, rule),
+    )
+  )
+    return undefined;
+  const [feature, other, bug, major, minor] = typeLists(settings);
+  return feature!.includes(key)
+    ? 'feature'
+    : other!.includes(key)
+      ? 'other'
+      : major!.includes(key)
+        ? 'major'
+        : minor!.includes(key)
+          ? 'minor'
+          : bug!.includes(key)
+            ? 'bug'
+            : undefined;
+}
 type Status = 'done' | 'open' | 'dropped' | 'unknown';
 const plainStatus = (state: string | null, stateReason: string | null | undefined): Status =>
   state === null || state === 'OPEN'
@@ -432,7 +470,11 @@ export function buildTicketProgress(input: {
           ? 'bug'
           : matches(issue.labels, settings.skipLabels)
             ? 'question'
-            : 'work',
+            : ['bug', 'major', 'minor'].includes(
+                  privateType(settings, issue.key, issue.labels) ?? '',
+                )
+              ? 'bug'
+              : 'work',
       );
       const explicit = resolve(issue.key);
       const chain = closedAside(issue.state, issue.stateReason) ? aside(issue) : undefined;
