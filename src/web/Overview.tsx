@@ -217,7 +217,8 @@ export function Overview({
             {s.ticketClassification ? (
               <>
                 <span className="feature-note">
-                  Only classified features count towards completion. Untyped tickets are excluded.
+                  Percentages appear only when classification is complete. Closed untyped tickets do
+                  not count as completed features.
                 </span>
                 <FeatureMeters counts={featureSummary(s, null, now, snapFailed !== null)} />
                 <span className="momentum">

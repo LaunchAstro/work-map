@@ -134,6 +134,7 @@
 }
 .feature-row > span {
   min-width: 0;
+  white-space: pre-line;
   text-wrap: balance;
   font-variant-numeric: tabular-nums;
 }

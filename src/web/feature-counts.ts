@@ -9,6 +9,7 @@ export interface FeatureCounts {
   minor: number;
   unclassified: number;
   unknown: number;
+  unknownCompleted: number;
 }
 
 /** Count distinct issues in the caller's scope. Neither inherited closures nor estimates earn credit. */
@@ -17,7 +18,15 @@ export function featureCounts(
   bugs: TicketCounts | null | undefined,
   classification?: TicketClassification | null,
 ): FeatureCounts {
-  const result = { completed: 0, total: 0, major: 0, minor: 0, unclassified: 0, unknown: 0 };
+  const result = {
+    completed: 0,
+    total: 0,
+    major: 0,
+    minor: 0,
+    unclassified: 0,
+    unknown: 0,
+    unknownCompleted: 0,
+  };
   const seen = new Set<string>();
   for (const ticket of bugs?.tickets ?? []) {
     const key = ticket.key.toLowerCase();
@@ -32,12 +41,14 @@ export function featureCounts(
     const key = ticket.key.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    if (ticket.follows || closedAside(ticket.state, ticket.stateReason)) continue;
+    if (ticket.follows || ticket.absorbedInto || closedAside(ticket.state, ticket.stateReason))
+      continue;
     const kind = classification?.[ticket.key];
     if (kind === 'other' || kind === 'bug' || kind === 'major' || kind === 'minor') continue;
     const done = ticket.state === 'CLOSED' && ticket.stateReason === 'COMPLETED';
     if (kind !== 'feature' || (!done && ticket.state !== 'OPEN')) {
       result.unknown++;
+      if (done) result.unknownCompleted++;
       continue;
     }
     result.total++;

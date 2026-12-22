@@ -78,6 +78,7 @@ it('counts direct feature closures once, excluding dropped links, chores and que
     minor: 0,
     unclassified: 0,
     unknown: 3,
+    unknownCompleted: 0,
   });
 });
 
@@ -98,6 +99,7 @@ it('counts only open bugs and never guesses severity from a partial or conflicti
     minor: 1,
     unclassified: 3,
     unknown: 0,
+    unknownCompleted: 0,
   });
   expect(featureCounts(undefined, progress.bugs?.totals, null).unclassified).toBe(5);
 });
@@ -153,5 +155,30 @@ it('uses reviewed issue keys only for eligible direct work, retaining all exclus
     minor: 0,
     unclassified: 0,
     unknown: 2,
+    unknownCompleted: 0,
+  });
+});
+
+it('counts each untyped direct completion once, excluding parents, bugs, asides and unresolved closures', () => {
+  const { issues, progress } = sample(
+    issue(1, [], done),
+    issue(2, [], done),
+    issue(3, [], { parent: key(2) }),
+    issue(4, ['fault'], done),
+    issue(5, [], { state: 'CLOSED', stateReason: 'DUPLICATE', absorbedInto: key(1) }),
+    issue(6, [], { state: 'CLOSED', stateReason: null }),
+    issue(7, ['maintenance:daily'], done),
+    issue(8, [], { state: 'CLOSED', stateReason: 'NOT_PLANNED' }),
+  );
+  const types = classifyTickets(progress, issues, project);
+  const totals = {
+    ...progress.totals,
+    tickets: [...progress.totals.tickets, ...progress.totals.tickets],
+  };
+  expect(featureCounts(totals, progress.bugs?.totals, types)).toMatchObject({
+    completed: 0,
+    total: 0,
+    unknown: 3,
+    unknownCompleted: 1,
   });
 });

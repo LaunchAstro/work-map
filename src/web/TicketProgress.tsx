@@ -38,9 +38,9 @@ export function TicketDetails(props: {
         <>
           <FeatureMeters counts={props.features} />
           <p>
-            {p.at ? 'Checked ' + shortStamp(p.at) + '. ' : ''}The percentage covers classified
-            feature tickets only. Bugs show open issues only. The inventory below includes other
-            work.
+            {p.at ? 'Checked ' + shortStamp(p.at) + '. ' : ''}Only classified features count towards
+            completion. Closed untyped tickets and merged PRs are shown separately. Bugs show open
+            issues only. The inventory below includes other work.
           </p>
         </>
       ) : (

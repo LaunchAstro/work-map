@@ -3,25 +3,27 @@ import type { ReactNode } from 'react';
 import { featureWords, bugWords, type FeatureSummary } from './feature-summary.ts';
 
 export function FeatureMeters({ counts: c }: { counts: FeatureSummary }): ReactNode {
-  const pct = c?.total ? (100 * c.completed) / c.total : undefined;
+  const pct = c?.total && !c.unknown ? (100 * c.completed) / c.total : undefined;
   const open = c ? c.major + c.minor + c.unclassified : 0;
   return (
     <>
       <div className="feature-row">
         <div className="bar-title">Features</div>
         <span>{featureWords(c)}</span>
-        <div
-          className="bar"
-          data-pending={c ? 'no' : 'yes'}
-          role={pct === undefined ? undefined : 'meter'}
-          aria-label="Classified features completed"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={pct}
-          aria-valuetext={featureWords(c)}
-        >
-          {pct !== undefined ? <span data-tone="completed" style={{ width: pct + '%' }} /> : null}
-        </div>
+        {pct !== undefined ? (
+          <div
+            className="bar"
+            data-pending="no"
+            role="meter"
+            aria-label="Classified features completed"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={pct}
+            aria-valuetext={featureWords(c)}
+          >
+            <span data-tone="completed" style={{ width: pct + '%' }} />
+          </div>
+        ) : null}
       </div>
       <div className="feature-row">
         <div className="bar-title">Bugs · open</div>

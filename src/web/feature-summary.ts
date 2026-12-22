@@ -3,10 +3,31 @@ import type { Snapshot } from '../core/contract.ts';
 import { selectedTicketCounts, ticketProgressCurrent } from '../core/ticket-progress.ts';
 import { featureCounts } from './feature-counts.ts';
 
-export type FeatureSummary = ReturnType<typeof featureCounts> | null;
+export type FeatureSummary = (ReturnType<typeof featureCounts> & { merged: string | null }) | null;
+
+function mergedContext(snapshot: Snapshot, ids: readonly string[] | null): string | null {
+  const work = snapshot.work;
+  if (!work?.complete || work.error) return null;
+  const repo = snapshot.sources.github?.repo.toLowerCase();
+  const scope = ids ?? snapshot.stages.flatMap((stage) => stage.nodes.map((node) => node.id));
+  if (!scope.length) return null;
+  const keys = new Set<string>();
+  for (const id of scope) {
+    const review = work.byNode[id]?.review;
+    if (!review?.complete) return null;
+    for (const pr of review.prs) {
+      if (pr.state !== 'MERGED') continue;
+      const key = pr.key.toLowerCase();
+      if (!/^[a-z0-9-]+\/[a-z0-9._-]+#[1-9]\d*$/.test(key)) return null;
+      if (!repo || key.startsWith(repo + '#')) keys.add(key);
+    }
+  }
+  if (!keys.size) return null;
+  return `${keys.size} merged ${keys.size === 1 ? 'PR' : 'PRs'} (${repo ? 'product' : 'mapped'})`;
+}
 
 export function featureSummary(
-  snapshot: Pick<Snapshot, 'ticketProgress' | 'ticketClassification' | 'work'>,
+  snapshot: Snapshot,
   sections: readonly string[] | null,
   now: number,
   failed: boolean,
@@ -25,20 +46,35 @@ export function featureSummary(
   const ids = sections && [...new Set(sections)];
   const counts = ids ? selectedTicketCounts(p, ids) : p.totals;
   const bugs = ids && p.bugs ? selectedTicketCounts(p, ids, 'bugs') : p.bugs?.totals;
-  return featureCounts(counts, bugs, classification);
+  const result = featureCounts(counts, bugs, classification);
+  return {
+    ...result,
+    merged: result.unknown || !result.completed ? mergedContext(snapshot, ids) : null,
+  };
 }
 
 export function featureWords(c: FeatureSummary): string {
   if (!c) return 'Pending · check ticket data';
-  const pct = c.total
-    ? Math.min(c.completed === c.total ? 100 : 99, Math.round((100 * c.completed) / c.total))
-    : 0;
-  const done = c.total
-    ? `${c.completed}/${c.total} classified · ${pct}%`
-    : c.unknown
-      ? 'None classified'
-      : 'No features';
-  return c.unknown ? `${done} · ${c.unknown} untyped` : done;
+  if (c.unknown) {
+    const known = c.total
+      ? `${c.completed} completed · ${c.total - c.completed} open`
+      : 'Feature count pending';
+    return [
+      known,
+      'Classification incomplete',
+      `${c.unknown} untyped · ${c.unknownCompleted} already closed`,
+      c.merged,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+  const history = c.merged ? '\n' + c.merged : '';
+  if (!c.total) return 'No features' + history;
+  const pct = Math.min(
+    c.completed === c.total ? 100 : 99,
+    Math.round((100 * c.completed) / c.total),
+  );
+  return `${c.completed}/${c.total} classified · ${pct}%` + history;
 }
 
 export function bugWords(c: FeatureSummary): string {

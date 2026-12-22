@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { FeatureMeters } from './FeatureMeters.tsx';
-import type { FeatureSummary } from './feature-summary.ts';
+import { featureWords, bugWords, type FeatureSummary } from './feature-summary.ts';
 import type { ReactNode } from 'react';
 import type { NodeView } from '../core/contract.ts';
 import type { CardAgents } from '../core/seat-gauge.ts';
@@ -107,7 +107,7 @@ export function Box(
       className="node"
       data-progress={
         props.features !== undefined
-          ? !props.features || !props.features.total
+          ? !props.features || props.features.unknown || !props.features.total
             ? 'unknown'
             : props.features.completed || work?.openPrs.length
               ? 'started'
@@ -125,7 +125,11 @@ export function Box(
       role="button"
       tabIndex={0}
       aria-expanded={props.open}
-      aria-label={`${n.title}, open details`}
+      aria-label={
+        props.features === undefined
+          ? `${n.title}, open details`
+          : `${n.title}, open details. Features ${featureWords(props.features)}. Open bugs ${bugWords(props.features)}`
+      }
       onPointerEnter={props.enter}
       onPointerLeave={props.leave}
       onClick={() => props.activate('pointer')}
