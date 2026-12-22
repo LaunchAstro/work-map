@@ -67,15 +67,20 @@ export async function runSync(input: {
   input.progress({ state: 'busy', message: 'Reading GitHub and round context…' });
   // A first full read takes minutes: show the collector's own progress until the request answers.
   let open = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let wake: (() => void) | undefined;
   const readProgress = input.sources.progress;
   const poll = async (read: () => Promise<unknown>): Promise<void> => {
-    await new Promise((resolve) => setTimeout(resolve, input.pollMs ?? 2_000));
+    await new Promise<void>((resolve) => {
+      wake = resolve;
+      timer = setTimeout(resolve, input.pollMs ?? 2_000);
+    });
     if (!open) return;
     const message = syncProgressMessage(await read().catch(() => null), requestedAt, now());
     if (open && message && live()) input.progress({ state: 'busy', message });
     if (open) await poll(read);
   };
-  const polling = readProgress ? poll(readProgress) : Promise.resolve();
+  if (readProgress) void poll(readProgress).catch(() => {});
   try {
     let response: Response;
     try {
@@ -85,8 +90,10 @@ export async function runSync(input: {
         headers: { 'X-Work-Map-Sync': '1', 'Content-Type': 'application/json' },
       });
     } finally {
+      // Stop polling now: the map is read straight away, and `open` keeps a late progress read off the line.
       open = false;
-      await polling;
+      clearTimeout(timer);
+      wake?.();
     }
     if (!response.ok) throw new Error('Sync request failed');
     const parsed = SyncResultSchema.safeParse(await response.json().catch(() => null));

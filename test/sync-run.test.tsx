@@ -125,6 +125,34 @@ describe('a long Sync shows its progress and says when it continues', () => {
     expect(messages).toContain('Reading GitHub tickets and PRs: 37 pages · 3 min 20 s');
     expect(messages).toContain('Reading map gaps: 840 of 1,090 PRs · 3 min 20 s');
   });
+  it('the map is read again as soon as the Sync answers, not after the next progress read', async () => {
+    let progressReads = 0;
+    const run = runSync({
+      fetcher: async () => new Response(JSON.stringify(complete())),
+      search: '',
+      sources: {
+        snapshot: async () => ticketSnapshot(),
+        agents: async () => agents,
+        versions: async () => versions,
+        progress: async () => {
+          progressReads++;
+          return null;
+        },
+      },
+      progress: () => {},
+      now: (() => {
+        let calls = 0;
+        return () => (calls++ ? started + 10_000 : started);
+      })(),
+      pollMs: 60_000,
+    });
+    const settled = await Promise.race([
+      run,
+      new Promise<'late'>((resolve) => setTimeout(() => resolve('late'), 1_000)),
+    ]);
+    expect(settled).toMatchObject({ state: 'complete' });
+    expect(progressReads).toBe(0);
+  });
   it('a progress file from an earlier Sync is not shown', async () => {
     const seen: SyncUi[] = [];
     let release: (() => void) | undefined;
