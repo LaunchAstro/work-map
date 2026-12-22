@@ -87,10 +87,29 @@ if (!values.project) throw new Error('Pass --project CONFIG or set WORK_MAP_PROJ
 const { project, root: repoRoot } = readProject(values.project, values['repo-root']);
 mkdirSync(data, { recursive: true });
 const syncMarker = join(data, 'sync-pending.json');
-const explicitSync = positionals[0] === 'github' && (values.sync || values.full);
-// generate.ts holds snapshot.lockf across the whole read. A timer cannot clear a failed Sync.
-if (explicitSync) writeAtomic('sync-pending.json', { started: new Date().toISOString() });
-else if (positionals[0] !== 'agents' && existsSync(syncMarker))
+/**
+ * After a failed or stopped Sync the timer neither publishes over it nor stops for good: every fifteen
+ * minutes (from the Sync, then from its own last try) it reads as a Sync does, and success clears the mark.
+ */
+const SYNC_RETRY_MS = 15 * 60_000;
+const pendingSync = readJson<{ started?: string; retriedAt?: string } | null>(syncMarker, null);
+const lastTry = Math.max(
+  Date.parse(pendingSync?.started ?? '') || 0,
+  Date.parse(pendingSync?.retriedAt ?? '') || 0,
+);
+const timerRetry =
+  positionals[0] === 'github' &&
+  !values.sync &&
+  !values.full &&
+  existsSync(syncMarker) &&
+  Date.now() - lastTry >= SYNC_RETRY_MS;
+const explicitSync = positionals[0] === 'github' && (values.sync || values.full || timerRetry);
+// generate.ts holds snapshot.lockf across the whole read, so a mark found here is a Sync that did not finish.
+const waitingForRetry = positionals[0] === 'github' && !explicitSync && existsSync(syncMarker);
+if (timerRetry)
+  writeAtomic('sync-pending.json', { ...pendingSync, retriedAt: new Date().toISOString() });
+else if (explicitSync) writeAtomic('sync-pending.json', { started: new Date().toISOString() });
+else if (positionals[0] === 'snapshot' && existsSync(syncMarker))
   throw new Error('Previous Sync incomplete. Run Sync again before refreshing the snapshot.');
 const bindings =
   positionals[0] === 'agents'
@@ -483,10 +502,11 @@ async function github(): Promise<void> {
       }
       return out;
     };
-  const scope: GithubScope = githubScope({ sync: values.sync, full: values.full });
+  const scope: GithubScope = githubScope({ sync: values.sync || timerRetry, full: values.full });
   syncProgress('cards');
   const asked = Math.max(MIN_FLOOR, Number(values.floor) || MIN_FLOOR);
-  const floor = scope === 'timer' ? Math.max(LIGHT_FLOOR, asked) : asked;
+  // A timer retry of a failed Sync keeps the timer's larger reserve for the people using GitHub.
+  const floor = scope === 'timer' || timerRetry ? Math.max(LIGHT_FLOOR, asked) : asked;
   const res = await refresh({
     cache,
     run: tagged('merges'),
@@ -523,8 +543,10 @@ async function github(): Promise<void> {
     graphqlPoints: number;
     graphqlCosts: Record<string, number[]>;
     graphqlCostUnknown: number;
+    syncRetry?: boolean;
   } = {
     ...res.log,
+    ...(timerRetry ? { syncRetry: true } : {}),
     githubCalls,
     scope,
     cardsRead: readCards,
@@ -624,7 +646,11 @@ function agents(): void {
 }
 
 const mode = positionals[0];
-if (mode === 'github') await github();
+if (mode === 'github' && waitingForRetry)
+  console.log(
+    `Previous Sync incomplete; the timer retries it as a Sync from ${new Date(lastTry + SYNC_RETRY_MS).toISOString()}`,
+  );
+else if (mode === 'github') await github();
 else if (mode === 'agents') agents();
 else if (mode === 'snapshot')
   writeAtomic(
