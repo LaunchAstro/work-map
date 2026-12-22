@@ -20,20 +20,21 @@ const schema = z.object({
   section: text,
   title: text,
   source: z.array(text),
+  verifiedAt: iso.optional(),
   groups: z.array(group),
 });
 const captions = new Map([
   ['live', 'Live'],
-  ['built', 'Built'],
-  ['tested', 'Private test'],
+  ['built', 'Source reference'],
+  ['tested', 'Dated check'],
   ['remaining', 'Remaining'],
   ['unknown', 'Unknown'],
 ]);
 const titles = {
   'next-up': 'Next step',
   live: 'Live with proof',
-  built: 'Built · live proof pending',
-  tested: 'Privately tested · live proof pending',
+  built: 'Pinned source references',
+  tested: 'Dated private checks, including failures',
   remaining: 'Unfinished or awaiting verification',
   unknown: 'Unknown',
   history: 'History',
@@ -89,7 +90,11 @@ export function reports(
 ): BriefGroup {
   const p = s.ticketProgress;
   const bugs = section === null ? p?.bugs?.totals : p?.bugs?.byNode[section];
-  const nodes = section === null ? Object.values(s.work?.byNode ?? {}) : [s.work?.byNode[section]];
+  const nodes = hasOutcomes(s)
+    ? []
+    : section === null
+      ? Object.values(s.work?.byNode ?? {})
+      : [s.work?.byNode[section]];
   const planning = new Map<string, readonly string[]>();
   for (const node of nodes)
     for (const t of node?.planning.tickets ?? [])
@@ -139,10 +144,15 @@ export function outcome(s: Snapshot, section: string, now: number, failed: boole
   const rev = revisions.length === 1 ? revisions[0] : undefined;
   const run = s.sources.github?.lastRun;
   const work = s.work;
+  const checked = brief?.verifiedAt ?? at;
   const current =
     !!rev &&
     !!at &&
-    fresh(at, now) &&
+    !!checked &&
+    fresh(checked, now) &&
+    Date.parse(at) <= Date.parse(checked) &&
+    Date.parse(checked) <= Date.parse(s.generatedAt) &&
+    (!brief?.verifiedAt || (checked === s.ticketProgress?.at && checked === work?.at)) &&
     fresh(s.generatedAt, now) &&
     Date.parse(at) <= Date.parse(s.generatedAt) &&
     !failed &&
@@ -166,7 +176,18 @@ export function outcome(s: Snapshot, section: string, now: number, failed: boole
         Date.parse(s.ticketProgress.at ?? '') >= Date.parse(at) &&
         !s.ticketProgress.pendingSections?.includes(section)));
   const base = 'https://github.com/' + s.sources.github?.repo + '/';
-  const receipts = work?.byNode[section]?.review.prs;
+  const receipts = Object.values(work?.byNode ?? {}).flatMap((node) => node.review.prs);
+  const prerequisite = (l: { title: string; url: string }) => {
+    const key = l.title.match(/^Prerequisite (.+#[1-9]\d*)$/)?.[1];
+    const repo = key?.split('#')[0];
+    return (
+      repo &&
+      Array.isArray(s.issueRepositories) &&
+      s.issueRepositories.includes(repo) &&
+      l.url === 'https://github.com/' + key?.replace('#', '/issues/') &&
+      safe(l.url, repo)
+    );
+  };
   const accept = (url: string | null) => {
     const pr = url?.match(/^(.*\/pull\/[1-9]\d*)#issuecomment-[1-9]\d*$/)?.[1];
     return pr &&
@@ -179,10 +200,11 @@ export function outcome(s: Snapshot, section: string, now: number, failed: boole
   for (const g of brief?.groups ?? []) {
     if (!Object.hasOwn(titles, g.id)) continue;
     for (const item of g.rows) {
-      const links = item.links.filter((l) => accept(l.url));
+      const links = item.links.filter((l) => accept(l.url) || prerequisite(l));
       const proved = links.some(
         (l) =>
           /^live proof$/i.test(l.title) &&
+          l.url.startsWith(base) &&
           /^(issues|actions\/runs)\/[1-9]\d*$/.test(l.url.slice(base.length)),
       );
       const id = g.id === 'live' && (!current || !proved) ? 'unknown' : g.id;
@@ -226,7 +248,7 @@ export function outcome(s: Snapshot, section: string, now: number, failed: boole
     bugs: bugs.title,
     source: [
       [
-        current ? 'Observed' : 'Dated or missing evidence',
+        current ? 'Source dated' : 'Dated or missing evidence',
         at ? shortStamp(at) : 'time unknown',
         rev?.slice(0, 8) ?? 'revision unknown',
         !buckets.has('live') ? 'Live unknown' : '',
@@ -234,6 +256,7 @@ export function outcome(s: Snapshot, section: string, now: number, failed: boole
       ]
         .filter(Boolean)
         .join(' · '),
+      ...(brief?.verifiedAt ? ['Issue verification · ' + brief.verifiedAt] : []),
       ...source,
     ],
   };

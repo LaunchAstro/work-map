@@ -29,7 +29,6 @@ import { SectionCallout } from './SectionCallout.tsx';
 import { readSavedView, rememberHomeMap, savedMapId, writeSavedView } from './saved-view.ts';
 import { mapPath } from './map-path.ts';
 import { Header } from './Header.tsx';
-import { hasOutcomes } from './outcomes.ts';
 import { Overview } from './Overview.tsx';
 import { Board } from './Board.tsx';
 import { useSync } from './Sync.tsx';
@@ -274,10 +273,7 @@ export function App(): ReactNode {
       .flatMap((wire) => [String(wire.from[0]), String(wire.to[0])]),
   );
   const { syncState, syncMap } = useSync(snap, agentsRead, versions, search, snap.current);
-  const failure =
-    s && hasOutcomes(s) && (syncState.state === 'failed' || syncState.state === 'incomplete')
-      ? syncState.state
-      : snap.failed;
+  const failure = s?.syncPending === true ? 'Sync pending · last good snapshot' : snap.failed;
   const openNode = open
     ? s?.stages.flatMap((st) => st.nodes).find((x) => x.id === open)
     : undefined;
@@ -309,7 +305,11 @@ export function App(): ReactNode {
         setShowAgents={setShowAgents}
         theme={theme}
         setTheme={setTheme}
-        syncState={syncState}
+        syncState={
+          s?.syncPending && syncState.state === 'idle'
+            ? { state: 'incomplete', message: 'Sync pending · showing the last good snapshot' }
+            : syncState
+        }
         syncMap={syncMap}
       />
       {s ? (

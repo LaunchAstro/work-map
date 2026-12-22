@@ -14,6 +14,7 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -22,7 +23,7 @@ import { readProject } from '../readers/project.ts';
 import { refreshWork, emptyWorkCache, type WorkCache } from '../readers/work-github.ts';
 import { readSourceFindings } from '../readers/source-findings.ts';
 import { readBindings, resolveTransfers, outcomeBriefs } from '../core/outcomes.ts';
-import { buildTicketProgress } from '../core/ticket-progress.ts';
+import { buildTicketProgress, currentTicketProgress } from '../core/ticket-progress.ts';
 import { classificationEnabled, classifyTickets } from '../core/ticket-classification.ts';
 import { buildWork, closingFrom, withWork } from '../core/work.ts';
 import { readUnitScores, readUnitScoreStore } from '../readers/unit-audit.ts';
@@ -81,6 +82,13 @@ const { values, positionals } = parseArgs({
 const data = resolve(values.data);
 if (!values.project) throw new Error('Pass --project CONFIG or set WORK_MAP_PROJECT');
 const { project, root: repoRoot } = readProject(values.project, values['repo-root']);
+mkdirSync(data, { recursive: true });
+const syncMarker = join(data, 'sync-pending.json');
+const explicitSync = positionals[0] === 'github' && (values.sync || values.full);
+// generate.ts holds snapshot.lockf across the whole read. A timer cannot clear a failed Sync.
+if (explicitSync) writeAtomic('sync-pending.json', { started: new Date().toISOString() });
+else if (positionals[0] !== 'agents' && existsSync(syncMarker))
+  throw new Error('Previous Sync incomplete. Run Sync again before refreshing the snapshot.');
 const bindings =
   positionals[0] === 'agents'
     ? null
@@ -96,8 +104,6 @@ const ownedSectionsOf = (map: SectionMapFile | null): { ownedSections?: string[]
         ),
       }
     : {};
-mkdirSync(data, { recursive: true });
-
 function writeAtomic(name: string, value: unknown): void {
   const path = join(data, name);
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
@@ -105,7 +111,10 @@ function writeAtomic(name: string, value: unknown): void {
   renameSync(tmp, path);
 }
 
-function writeSnapshot(cache: GithubCache): void {
+function prepareSnapshot(
+  cache: GithubCache,
+  workCache = readJson<WorkCache>(join(data, 'work-cache.json'), emptyWorkCache(project.id)),
+): Snapshot {
   const files = readRoadmap(repoRoot, mappingPath, project.files);
   const snap = buildSnapshot({
     project,
@@ -128,7 +137,6 @@ function writeSnapshot(cache: GithubCache): void {
     sourceFindings: readSourceFindings(data),
     openState: cache.openState ?? null,
   });
-  const workCache = readJson<WorkCache>(join(data, 'work-cache.json'), emptyWorkCache(project.id));
   const sectionMap = readJson<SectionMapFile | null>(sectionPath, null);
   const maps = sectionMap?.maps ?? {};
   const nodes = snap.stages.flatMap((stage) => stage.nodes);
@@ -208,7 +216,7 @@ function writeSnapshot(cache: GithubCache): void {
       })
     : inventory;
   const work = buildWork({
-    ticketProgress: inventory,
+    ticketProgress,
     historical: transfers?.historical,
     project,
     plan: files.plan,
@@ -237,37 +245,74 @@ function writeSnapshot(cache: GithubCache): void {
     gaps.mapDigest === createHash('sha256').update(JSON.stringify(sectionMap)).digest('hex')
       ? gaps
       : null;
-  writeAtomic(
-    'snapshot.json',
-    withWork(
-      {
-        ...snap,
-        ...(bindings && transfers && ticketProgress
-          ? {
-              outcomeBriefs: outcomeBriefs(
-                bindings,
-                transfers,
-                nodes,
-                workCache,
-                work,
-                ticketProgress,
-                !!cache.lastRun?.error,
-              ),
-            }
-          : {}),
-        generatedAt: new Date().toISOString(),
-        mapGaps,
-        title: project.title,
-        loadingBay: buildLoadingBay(workCache, project.ledgerPrReadyLabel ?? null),
-        ...(project.progress ? { progressBasis: project.progress.basis } : {}),
-        ...(ticketProgress ? { ticketProgress } : {}),
-        ...(ticketProgress && classificationEnabled(project)
-          ? { ticketClassification: classifyTickets(ticketProgress, workCache.issues, project) }
-          : {}),
-      },
-      work,
-    ),
+  if (
+    explicitSync &&
+    project.progress?.basis === 'ticket-count' &&
+    (!ticketProgress?.complete || !currentTicketProgress(ticketProgress))
+  )
+    throw new Error('Ticket census incomplete. Last checkpoint retained.');
+  return withWork(
+    {
+      ...snap,
+      ...(bindings && transfers && ticketProgress
+        ? {
+            issueRepositories: project.repos,
+            outcomeBriefs: outcomeBriefs(
+              bindings,
+              transfers,
+              nodes,
+              workCache,
+              work,
+              ticketProgress,
+              !!cache.lastRun?.error,
+            ),
+          }
+        : {}),
+      generatedAt: new Date().toISOString(),
+      mapGaps,
+      title: project.title,
+      loadingBay: buildLoadingBay(workCache, project.ledgerPrReadyLabel ?? null),
+      ...(project.progress ? { progressBasis: project.progress.basis } : {}),
+      ...(ticketProgress ? { ticketProgress } : {}),
+      ...(ticketProgress && classificationEnabled(project)
+        ? { ticketClassification: classifyTickets(ticketProgress, workCache.issues, project) }
+        : {}),
+    },
+    work,
   );
+}
+
+// Publish the snapshot last. Keep the previous bytes until both caches are in place.
+function publish(cache: GithubCache, work: WorkCache, readCards: boolean): void {
+  const snapshot = prepareSnapshot(cache, work);
+  const next = new Map<string, unknown>([['github-cache.json', cache]]);
+  if (readCards) next.set('work-cache.json', work);
+  const previous = new Map<string, Buffer | null>();
+  for (const name of next.keys()) {
+    const path = join(data, name);
+    previous.set(name, existsSync(path) ? readFileSync(path) : null);
+  }
+  const written: string[] = [];
+  try {
+    for (const [name, value] of next) {
+      writeAtomic(name, value);
+      written.push(name);
+    }
+    writeAtomic('snapshot.json', snapshot);
+  } catch (error) {
+    for (const name of written.reverse()) {
+      const path = join(data, name);
+      const bytes = previous.get(name);
+      if (!bytes) rmSync(path, { force: true });
+      else {
+        const tmp = path + '.' + process.pid + '.restore';
+        writeFileSync(tmp, bytes);
+        renameSync(tmp, path);
+      }
+    }
+    throw error;
+  }
+  if (explicitSync) rmSync(syncMarker, { force: true });
 }
 
 type GhRun = (args: readonly string[], timeout?: number, maxBuffer?: number) => Promise<string>;
@@ -406,7 +451,6 @@ async function github(): Promise<void> {
     repo: project.productRepo,
     switchOnTitle: project.switchOnTitle,
   });
-  writeAtomic('github-cache.json', res.cache);
   const oldWork = readJson<WorkCache>(join(data, 'work-cache.json'), emptyWorkCache(project.id));
   const readCards = readsCards(scope, oldWork, project.id);
   const work = readCards
@@ -422,9 +466,6 @@ async function github(): Promise<void> {
         ...(mergedSince(res.cache.prs, oldWork.at) ? { alwaysRead: [project.productRepo] } : {}),
       })
     : oldWork;
-  if (readCards) writeAtomic('work-cache.json', work);
-  // Map gaps and site versions belong to Sync, not to the automatic refresh.
-  if (scope !== 'timer') await refreshExtras(work, tagged);
   if (work.error) console.error(work.error);
   const log: GithubRunLog & {
     ms?: number;
@@ -455,7 +496,16 @@ async function github(): Promise<void> {
     prsCached: Object.keys(res.cache.prs).length,
   };
   try {
-    writeSnapshot(res.cache);
+    if (
+      explicitSync &&
+      (res.log.error !== undefined ||
+        res.log.partial ||
+        res.log.skipped ||
+        (readCards && (!work.complete || work.error || work.lastFailure)))
+    )
+      throw new Error('GitHub or planning read incomplete. Last checkpoint retained.');
+    if (explicitSync) await refreshExtras(work, tagged);
+    publish(res.cache, work, readCards);
   } catch (error) {
     log.snapshotError = (error instanceof Error ? error.message : String(error)).slice(0, 500);
   }
@@ -530,7 +580,10 @@ const mode = positionals[0];
 if (mode === 'github') await github();
 else if (mode === 'agents') agents();
 else if (mode === 'snapshot')
-  writeSnapshot(currentCache(readJson<unknown>(join(data, 'github-cache.json'), null)));
+  writeAtomic(
+    'snapshot.json',
+    prepareSnapshot(currentCache(readJson<unknown>(join(data, 'github-cache.json'), null))),
+  );
 else {
   console.error(
     'usage: node src/cli/generate.ts github|agents|snapshot --project CONFIG [--data DIR] [--round DIR] [--floor N] [--repo-root DIR]',

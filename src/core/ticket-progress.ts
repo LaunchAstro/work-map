@@ -417,7 +417,9 @@ export function buildTicketProgress(input: {
   const unsettled = new Set<string>();
   const aside = (issue: WorkIssue): Pick<ProgressTicket, 'absorbedInto' | 'follows'> => {
     const chain = followChain(issue, census);
-    if (!chain.settled) unsettled.add(issue.key);
+    // Keep the original absorption edge for the browser's independent chain check.
+    if (!chain.settled || (chain.follows && input.historical?.has(chain.follows.parent)))
+      unsettled.add(issue.key);
     return { absorbedInto: issue.absorbedInto ?? null, follows: chain.follows };
   };
   const kind = new Map<string, Kind>();
@@ -516,7 +518,8 @@ export function buildTicketProgress(input: {
     (unitPattern && unitPattern.exec(input.issues[t.follows?.parent ?? t.key]?.title ?? '')?.[1]) ||
     null;
   // Resolve overrides and closing PRs against the whole inventory before splitting weights.
-  const placedAll = byMaps.map(placeUnmapped).filter((t) => !input.historical?.has(t.key));
+  // A transfer changes ownership, never the shares of the remaining cards.
+  const placedAll = byMaps.map(placeUnmapped);
   const shareable = new Set(
     placedAll.filter((t) => kind.get(t.key) === 'work' && statusOf(t) !== 'dropped'),
   );
@@ -552,10 +555,14 @@ export function buildTicketProgress(input: {
       ? { ...t, share: shareOf(t) }
       : bySection.has(t)
         ? { ...t, share: bySection.get(t)! }
-        : input.historical && kind.get(t.key) === 'bug' && input.issues[t.key]?.contextComplete
+        : input.historical &&
+            t.section &&
+            sections.has(t.section) &&
+            kind.get(t.key) === 'bug' &&
+            input.issues[t.key]?.contextComplete
           ? { ...t, labels: input.issues[t.key]!.labels }
           : t;
-  const all = placedAll.map(withShare);
+  const all = placedAll.filter((t) => !input.historical?.has(t.key)).map(withShare);
   const skipped = all.filter((t) => kind.get(t.key) === 'question');
   const tickets = all.filter((t) => kind.get(t.key) !== 'question');
   const unplaced = tickets.filter(
@@ -602,7 +609,9 @@ export function buildTicketProgress(input: {
         : missing.length
           ? 'Ticket mappings incomplete'
           : pendingSections.length
-            ? `Issue labels incomplete in ${pendingSections.join(', ')}`
+            ? unsettled.size && input.historical
+              ? `Issue context or absorption pending in ${pendingSections.join(', ')}`
+              : `Issue labels incomplete in ${pendingSections.join(', ')}`
             : null),
     byNode: perSection(mapped),
     totals: ticketCounts(mapped, allCurrent),

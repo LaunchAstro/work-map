@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // SPDX-License-Identifier: AGPL-3.0-only
 import { act } from 'react';
+import { outcomeBriefs } from '../src/core/outcomes.ts';
+import { reviewView } from '../src/core/coverage.ts';
 import { createRoot } from 'react-dom/client';
 import { buildSectionBrief, sectionBriefMarkdown } from '../src/web/sectionBrief.ts';
 import assert from 'node:assert/strict';
@@ -115,6 +117,9 @@ it('keeps ordinary meters but leads opted-in cards with named functionality and 
   assert(card({}).querySelector('.progress-meter'));
   const host = card({ outcomeBriefs: [brief] });
   assert.match(host.textContent, /Live · Save/);
+  assert.match(host.textContent, /Source reference · Undo/);
+  assert.match(host.textContent, /Dated check · Sort/);
+  assert.doesNotMatch(host.textContent, /Built · Undo|Privately tested/);
   assert.equal(host.querySelectorAll('.progress-meter,.review-meter,.tickets-meter').length, 0);
   assert.match(
     host.textContent,
@@ -179,12 +184,70 @@ it('keeps safe evidence and holds, including in Copy, without trusting links or 
   const s = { ...snapshot, outcomeBriefs: [supplied] };
   const text = sectionBriefMarkdown(buildSectionBrief(s, n, false, now));
   for (const url of bad) assert(!text.includes(url));
-  assert(text.includes(source) && text.includes('Hold for acceptance') && !text.includes('<img'));
+  assert(text.includes(source));
+  assert(text.includes('Hold for acceptance'));
+  assert(text.includes('\\<img src=x\\>'));
+  assert.doesNotMatch(text, /(?:^|[^\\])(?:\\\\)*<img/i);
   assert.match(card(s).textContent, /Live unknown/);
   assert.match(card(s).innerHTML, /&lt;img/);
   const original = { ...snapshot, outcomeBriefs: [brief] };
   assert(!buildSectionBrief(original, n, true, now).groups.some((g) => g.id === 'live'));
 });
+it('uses the verified census for a dated action and keeps declared prerequisites in Copy', () => {
+  const roadmap = 'example/plan';
+  const blocker = {
+    key: roadmap + '#1', url: 'https://github.com/example/plan/issues/1',
+    title: 'Dependency', state: 'OPEN', body: '', parent: null, labels: [],
+    contextComplete: true, blockedBy: [],
+  };
+  const focus = {
+    ...blocker, key: repo + '#2', nodeId: 'owner', url: issue + '2',
+    updatedAt: at, blockedBy: [blocker],
+  };
+  const work = {
+    at, complete: true, error: null, byNode: {}, review: reviewView([], true),
+    unplacedPrs: [], wires: [],
+  };
+  const totals = ticketCounts(
+    [{ ...focus, mapping: 'manual', stateReason: null, section: 'a' }], true,
+  );
+  const ticketProgress = { ...snapshot.ticketProgress, totals, byNode: { a: totals } };
+  const briefs = outcomeBriefs(
+    {
+      project: 'demo', product: repo, roadmap, revision, at: '2026-04-19T00:00:00Z',
+      transfers: [],
+      sections: {
+        a: {
+          key: focus.key, id: focus.nodeId, updated: at, action: 'Check dependency',
+          details: [], feature: 'Save', evidence: 'Handler only', remaining: 'Screen',
+          checks: ['Failed input check'], blockers: [blocker.key], changes: [], files: [],
+        },
+      },
+    },
+    { historical: new Set(), unresolved: [] },
+    [n],
+    {
+      version: 2, project: 'demo', at, complete: true, error: null, prs: [],
+      issues: { [focus.key]: focus, [blocker.key]: blocker },
+    },
+    work, ticketProgress, false,
+  );
+  const s = {
+    ...snapshot, work, ticketProgress, outcomeBriefs: briefs, issueRepositories: [repo, roadmap],
+  };
+  const host = card(s);
+  assert.match(host.textContent, /Next · Check dependency/);
+  assert.match(host.textContent, /Live unknown/);
+  const copy = (repos: string[]) => sectionBriefMarkdown(
+    buildSectionBrief({ ...s, issueRepositories: repos }, n, false, now),
+  );
+  const text = copy([repo, roadmap]);
+  assert(text.includes(blocker.url));
+  assert(!copy([repo]).includes(blocker.url));
+  assert(text.includes('Failed input check'));
+  assert.doesNotMatch(text, /Privately tested|Built · live proof pending/);
+});
+
 it('opens the selected section by keyboard', () => {
   const host = document.createElement('div');
   const root = createRoot(host);

@@ -61,6 +61,31 @@ it('only opted-in, fully read bug cards carry labels through the snapshot check'
   );
 });
 
+it('holds a chain reaching a historical source without losing the original pointer', () => {
+  const child = {
+    ...issue('demo/app#3', 'child'),
+    labels: [],
+    state: 'CLOSED',
+    stateReason: 'NOT_PLANNED',
+    absorbedInto: plan.key,
+  };
+  const p = currentTicketProgress(
+    buildTicketProgress({
+      ...input,
+      issues: {
+        ...input.issues,
+        [app.key]: { ...app, state: 'CLOSED', stateReason: 'COMPLETED' },
+        [child.key]: child,
+      },
+      historical: new Set([plan.key]),
+    }),
+  );
+  assert(p);
+  assert(p.pendingSections?.includes('one'));
+  assert.equal(p.byNode['one']?.pct, null);
+  assert.equal(p.totals.tickets[0]?.absorbedInto, plan.key);
+});
+
 const pair: Transfer = {
   source: plan.key,
   sourceId: 'plan',
@@ -147,6 +172,7 @@ it('rechecks identity on quiet sync, preserves same-number PRs and retains a fai
   const changed = await read(first, 'replacement');
   const cold = await read(undefined, 'replacement');
   assert.equal(changed.lastScope?.scope, 'changed');
+  assert(changed.lastScope?.reread.includes(project.roadmapRepo));
   assert.equal(changed.issues[app.key]?.nodeId, 'replacement');
   assert.deepEqual(changed.issues, cold.issues);
   assert.equal(changed.prs[0]?.key, app.key);

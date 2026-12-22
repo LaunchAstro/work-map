@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createMapSync, isLocalSyncRequest, isLocalReadRequest } from './map-sync.ts';
-import { fileFor, typeOf } from './serve-paths.ts';
+import { fileFor, resolveInside, typeOf } from './serve-paths.ts';
 import { forwardToMap } from './map-forward.ts';
 import { toolCommit, watchToolCommit } from './tool-commit.ts';
 import type { SyncResult } from '../core/sync.ts';
@@ -77,7 +77,13 @@ const server = createServer(async (req, res) => {
       'content-type': typeOf(file) ?? 'application/octet-stream',
       'cache-control': 'no-store',
     });
-    res.end(body);
+    // A failed or interrupted Sync must remain visible after reload without editing the snapshot.
+    if (
+      file === resolveInside(roots.data, 'snapshot.json') &&
+      resolveInside(roots.data, 'sync-pending.json')
+    )
+      res.end(JSON.stringify({ ...JSON.parse(body.toString('utf8')), syncPending: true }));
+    else res.end(body);
   } catch {
     if (!res.headersSent) res.writeHead(400, { 'content-type': 'text/plain' });
     res.end('bad request');

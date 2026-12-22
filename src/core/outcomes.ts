@@ -10,7 +10,13 @@ import type { WorkIssue, WorkView } from './work.ts';
 type Link = { title: string; url: string };
 type Row = { key: string; title: string; url: string | null; details: string[]; links: Link[] };
 type Group = { id: string; title: string; expanded: boolean; rows: Row[] };
-export type SectionBrief = { section: string; title: string; source: string[]; groups: Group[] };
+export type SectionBrief = {
+  section: string;
+  title: string;
+  source: string[];
+  groups: Group[];
+  verifiedAt?: string;
+};
 
 const text = z.string().min(1).max(1500);
 const key = z.string().regex(/^[a-zA-Z0-9-]+\/[a-zA-Z0-9._-]+#[1-9]\d*$/);
@@ -173,6 +179,7 @@ export function outcomeBriefs(
     !progress.complete ||
     !readOnce(progress.at, Date.now()) ||
     !readOnce(b.at, Date.parse(progress.at ?? ''));
+  const receipts = Object.values(work.byNode).flatMap((node) => node.review.prs);
   const root = 'https://github.com/' + b.product;
   return nodes.map(({ id, title, units }) => {
     const f = Object.hasOwn(b.sections, id) ? b.sections[id] : undefined;
@@ -181,6 +188,7 @@ export function outcomeBriefs(
       if (rows.length) groups.push({ id: group, title: name, expanded, rows });
     }
     const source = [b.at, b.revision];
+    let verifiedAt: string | undefined;
     const unknown = [
       'Live behaviour is unverified. A source file or test definition alone cannot confirm it.',
     ];
@@ -212,14 +220,16 @@ export function outcomeBriefs(
         ) &&
         i.blockedBy.every((d) => d.state !== 'OPEN' || f.blockers.includes(d.key));
       if (current) {
+        verifiedAt = progress.at ?? undefined;
         const refs = f.blockers.map((k) => ({ title: 'Prerequisite ' + k, url: issueUrl(k) }));
         for (const c of f.changes) {
           const url = 'https://github.com/' + c.key.replace('#', '/pull/');
           refs.push({ title: 'Change ' + c.key, url });
-          const receipt = work.byNode[id]?.review.prs.find((pr) => pr.key === c.key)?.receiptUrl;
+          const receipt = receipts.find((pr) => pr.key === c.key && pr.url === url && pr.receiptUrl)
+            ?.receiptUrl;
           if (
             receipt?.startsWith(url + '#') &&
-            /^#issuecomment-\d+$/.test(receipt.slice(url.length))
+            /^#issuecomment-[1-9]\d*$/.test(receipt.slice(url.length))
           )
             refs.push({ title: 'Review receipt', url: receipt });
         }
@@ -237,7 +247,7 @@ export function outcomeBriefs(
         ]);
       } else unknown.push('Recheck the owner, prerequisites and acceptance before selecting work.');
       const scope = [...new Set(units.map((u) => u.title.replace(/ \(\d+ of \d+\)$/i, '')))];
-      add('built', 'Present in the pinned source', [
+      add('built', 'Pinned source references', [
         {
           key: id,
           title: f.feature,
@@ -287,6 +297,6 @@ export function outcomeBriefs(
       })),
       false,
     );
-    return { section: id, title, source, groups };
+    return { section: id, title, source, groups, ...(verifiedAt ? { verifiedAt } : {}) };
   });
 }
