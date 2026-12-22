@@ -256,3 +256,34 @@ it('keeps the last sites, pending with their date, when the version setup read f
   expect(effects.versionsGh).toEqual([['api', 'rate_limit']]);
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it('publishes ticket classifications alongside the existing issue census', async () => {
+  const write = project('generate-ticket-classification-');
+  const base = JSON.parse(readFileSync(join(root, 'project.json'), 'utf8'));
+  write('project.json', {
+    ...base,
+    progress: {
+      basis: 'ticket-count',
+      repositories: {},
+      bugLabels: ['bug'],
+      featureLabels: ['enhancement'],
+    },
+  });
+  await import('../../src/cli/generate-run.ts');
+  const snapshot = JSON.parse(readFileSync(join(root, 'snapshot.json'), 'utf8'));
+  expect(snapshot.ticketProgress?.totals.tickets).toEqual([]);
+  expect(snapshot.ticketClassification).toEqual({});
+});
+
+it('omits classifications on a project with no feature or bug severity rules', async () => {
+  const write = project('generate-no-classification-');
+  const base = JSON.parse(readFileSync(join(root, 'project.json'), 'utf8'));
+  write('project.json', {
+    ...base,
+    progress: { basis: 'ticket-count', repositories: {}, bugLabels: ['fault'] },
+  });
+  await import('../../src/cli/generate-run.ts');
+  const snapshot = JSON.parse(readFileSync(join(root, 'snapshot.json'), 'utf8'));
+  expect(snapshot.ticketProgress?.totals.tickets).toEqual([]);
+  expect(snapshot).not.toHaveProperty('ticketClassification');
+});

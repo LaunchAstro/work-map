@@ -1,3 +1,5 @@
+import { FeatureMeters } from './FeatureMeters.tsx';
+import type { FeatureSummary } from './feature-summary.ts';
 import type { ReactNode } from 'react';
 import {
   daysLeft,
@@ -18,6 +20,7 @@ export function ticketSummary(counts: TicketCounts | undefined, current: boolean
   return ticketWords(counts) + suffix;
 }
 export function TicketDetails(props: {
+  features?: FeatureSummary | undefined;
   counts: TicketCounts | undefined;
   /** The same scope's bug cards, when the project names bug labels. */
   bugs?: TicketCounts | undefined;
@@ -31,26 +34,39 @@ export function TicketDetails(props: {
   const current = ticketProgressCurrent(p, props.now, props.failed);
   return (
     <div className="ticket-details">
-      <p>
-        Ticket completion · {ticketSummary(props.counts, current)}.{' '}
-        {p.at ? `GitHub checked ${shortStamp(p.at)}.` : 'Full issue census pending.'}{' '}
-        {current ? 'Current issue census.' : 'Current percentage pending.'}
-      </p>
-      <p>
-        Tickets include mapped work, specs and umbrella issues. Absorbed tickets follow their parent
-        in the fraction. Only issues still open on GitHub count as open. Dropped tickets and
-        questions are excluded. Bugs are counted separately.
-      </p>
-      <p>
-        GitHub marks direct completions as closed with reason COMPLETED. Ticket closure does not
-        establish reviewed, merged, deployed or live scope. Historical estimates can credit open
-        work without acceptance or release evidence.
-      </p>
-      <p>
-        Review shows the share of changed lines (additions plus deletions) on tracked open and
-        merged PRs with a qualifying approval for the current revision. The map cannot verify
-        reviewer independence.
-      </p>
+      {props.features !== undefined ? (
+        <>
+          <FeatureMeters counts={props.features} />
+          <p>
+            {p.at ? 'Checked ' + shortStamp(p.at) + '. ' : ''}The percentage covers classified
+            feature tickets only. Bugs show open issues only. The inventory below includes other
+            work.
+          </p>
+        </>
+      ) : (
+        <>
+          <p>
+            Ticket completion · {ticketSummary(props.counts, current)}.{' '}
+            {p.at ? `GitHub checked ${shortStamp(p.at)}.` : 'Full issue census pending.'}{' '}
+            {current ? 'Current issue census.' : 'Current percentage pending.'}
+          </p>
+          <p>
+            Tickets include mapped work, specs and umbrella issues. Absorbed tickets follow their
+            parent in the fraction. Only issues still open on GitHub count as open. Dropped tickets
+            and questions are excluded. Bugs are counted separately.
+          </p>
+          <p>
+            GitHub marks direct completions as closed with reason COMPLETED. Ticket closure does not
+            establish reviewed, merged, deployed or live scope. Historical estimates can credit open
+            work without acceptance or release evidence.
+          </p>
+          <p>
+            Review shows the share of changed lines (additions plus deletions) on tracked open and
+            merged PRs with a qualifying approval for the current revision. The map cannot verify
+            reviewer independence.
+          </p>
+        </>
+      )}
       {p.reason ? <p>{p.reason}</p> : null}
       <div className="brief-groups">
         <CalloutGroup
@@ -77,7 +93,10 @@ export function TicketDetails(props: {
           </CalloutGroup>
         ) : null}
         {props.bugs ? (
-          <CalloutGroup title="Bugs" count={props.bugs.total}>
+          <CalloutGroup
+            title={props.features !== undefined ? 'Bug history' : 'Bugs'}
+            count={props.bugs.total}
+          >
             <p>{ticketWords(props.bugs, true)}</p>
             <TicketLinks tickets={props.bugs.tickets} />
           </CalloutGroup>
@@ -130,6 +149,7 @@ function TicketLinks({ tickets }: { tickets: TicketCounts['tickets'] }): ReactNo
 
 /** The header's Tickets button: the whole project's ticket inventory and mappings. */
 export function TicketInventory(props: {
+  features?: FeatureSummary | undefined;
   tickets: TicketProgress;
   failed: boolean;
   now: number;
@@ -147,6 +167,7 @@ export function TicketInventory(props: {
       }
     >
       <TicketDetails
+        features={props.features}
         counts={props.tickets.totals}
         bugs={props.tickets.bugs?.totals}
         questions={props.tickets.skipped}

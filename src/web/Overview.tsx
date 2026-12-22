@@ -2,6 +2,8 @@
 //
 // The overview strip under the header: merge progress or project scope, the merge summary, and the
 // placement counts (PRs not placed and map gaps, or tickets, PRs and files not placed apart).
+import { FeatureMeters } from './FeatureMeters.tsx';
+import { featureSummary } from './feature-summary.ts';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import type { PrView, Snapshot } from '../core/contract.ts';
 import { currentMapGapReport } from '../core/map-gaps.ts';
@@ -212,44 +214,59 @@ export function Overview({
       <div className="overview-panel">
         {statsTab === 'scope' ? (
           <div className="overall-meters">
-            <ProjectBar
-              label={shown.progress.label}
-              id="project:progress"
-              model={shown.progress}
-              tip={tip}
-              showTip={showTip}
-              hideTip={hideTip}
-            />
-            {shown.tickets ? (
-              <ProjectBar
-                label="Tickets"
-                id="project:tickets"
-                model={shown.tickets}
-                tip={tip}
-                showTip={showTip}
-                hideTip={hideTip}
-              />
-            ) : null}
-            <ProjectBar
-              label="Review"
-              id="project:review"
-              model={shown.review}
-              tip={tip}
-              showTip={showTip}
-              hideTip={hideTip}
-            />
-            {shown.momentum || shown.bugs ? (
-              <div className="momentum">
-                {[
-                  shown.momentum,
-                  shown.bugs
-                    ? `${shown.bugs.open} open ${shown.bugs.open === 1 ? 'bug' : 'bugs'} · ${shown.bugs.fixed} completed`
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </div>
-            ) : null}
+            {s.ticketClassification ? (
+              <>
+                <span className="feature-note">
+                  Only classified features count towards completion. Untyped tickets are excluded.
+                </span>
+                <FeatureMeters counts={featureSummary(s, null, now, snapFailed !== null)} />
+                <span className="momentum">
+                  {tickets?.at ? 'Checked ' + shortStamp(tickets.at) : 'Issue census pending'}
+                </span>
+              </>
+            ) : (
+              <>
+                {' '}
+                <ProjectBar
+                  label={shown.progress.label}
+                  id="project:progress"
+                  model={shown.progress}
+                  tip={tip}
+                  showTip={showTip}
+                  hideTip={hideTip}
+                />
+                {shown.tickets ? (
+                  <ProjectBar
+                    label="Tickets"
+                    id="project:tickets"
+                    model={shown.tickets}
+                    tip={tip}
+                    showTip={showTip}
+                    hideTip={hideTip}
+                  />
+                ) : null}
+                <ProjectBar
+                  label="Review"
+                  id="project:review"
+                  model={shown.review}
+                  tip={tip}
+                  showTip={showTip}
+                  hideTip={hideTip}
+                />
+                {shown.momentum || shown.bugs ? (
+                  <div className="momentum">
+                    {[
+                      shown.momentum,
+                      shown.bugs
+                        ? `${shown.bugs.open} open ${shown.bugs.open === 1 ? 'bug' : 'bugs'} · ${shown.bugs.fixed} completed`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>
+                ) : null}
+              </>
+            )}
           </div>
         ) : metricsShown ? (
           <>

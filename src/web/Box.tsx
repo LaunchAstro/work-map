@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { FeatureMeters } from './FeatureMeters.tsx';
+import type { FeatureSummary } from './feature-summary.ts';
 import type { ReactNode } from 'react';
 import type { NodeView } from '../core/contract.ts';
 import type { CardAgents } from '../core/seat-gauge.ts';
@@ -64,6 +66,7 @@ function WorkingIcon(): ReactNode {
 export function Box(
   props: TipControls & {
     readonly n: NodeView;
+    readonly features?: FeatureSummary | undefined;
     readonly stage: number;
     readonly agents: CardAgents;
     readonly open: boolean;
@@ -87,7 +90,8 @@ export function Box(
   );
   const externalBlockers = work?.blockers.filter((b) => b.section !== n.id) ?? [];
   const ticketCounts = props.tickets?.byNode[n.id];
-  const scored = props.tickets ? scoredLine(ticketCounts?.tickets) : null;
+  const scored =
+    props.features === undefined && props.tickets ? scoredLine(ticketCounts?.tickets) : null;
   const ticketsCurrent =
     !!props.tickets && ticketProgressCurrent(props.tickets, props.now, props.ticketFailed);
   const shown = meters({
@@ -102,9 +106,15 @@ export function Box(
     <div
       className="node"
       data-progress={
-        props.tickets
-          ? cardTone(work, ticketsCurrent ? (ticketCounts ?? null) : null)
-          : cardTone(work)
+        props.features !== undefined
+          ? !props.features || !props.features.total
+            ? 'unknown'
+            : props.features.completed || work?.openPrs.length
+              ? 'started'
+              : 'unstarted'
+          : props.tickets
+            ? cardTone(work, ticketsCurrent ? (ticketCounts ?? null) : null)
+            : cardTone(work)
       }
       data-related={props.related ? 'yes' : 'no'}
       data-inspected={props.inspected ? 'yes' : 'no'}
@@ -134,17 +144,21 @@ export function Box(
         </div>
       ) : null}
       <div className="node-meters">
-        <Meters
-          id={`section:${n.id}`}
-          progress={shown.progress}
-          tickets={shown.tickets}
-          review={shown.review}
-          momentum={shown.momentum}
-          progressTitle={props.tickets ? shown.progress.segments[0]?.words : work?.scope.reason}
-          tip={props.tip}
-          showTip={props.showTip}
-          hideTip={props.hideTip}
-        />
+        {props.features !== undefined ? (
+          <FeatureMeters counts={props.features} />
+        ) : (
+          <Meters
+            id={`section:${n.id}`}
+            progress={shown.progress}
+            tickets={shown.tickets}
+            review={shown.review}
+            momentum={shown.momentum}
+            progressTitle={props.tickets ? shown.progress.segments[0]?.words : work?.scope.reason}
+            tip={props.tip}
+            showTip={props.showTip}
+            hideTip={props.hideTip}
+          />
+        )}
       </div>
       <AgentPills agents={props.agents} />
       <div className="node-footer">
@@ -160,7 +174,7 @@ export function Box(
             label={externalBlockers.length === 1 ? 'blocker' : 'blockers'}
             title="Open blockers outside this section; full details include within-section dependencies"
           />
-          {shown.bugs ? (
+          {props.features === undefined && shown.bugs ? (
             <Count
               className="open-bugs"
               value={shown.bugs.open}

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { featureSummary, featureWords, bugWords } from './feature-summary.ts';
 import { currentSpecProgress, type SpecProgress } from '../core/spec-progress.ts';
 import type { NodeView, Snapshot } from '../core/contract.ts';
 import type { SectionWork } from '../core/work.ts';
@@ -94,6 +95,9 @@ export function buildSectionBrief(
 ): SectionBrief {
   const progress = currentSpecProgress(snapshot.work?.specProgress, Date.now(), failed);
   const ticketProgress = snapshot.ticketProgress;
+  const features = snapshot.ticketClassification
+    ? featureSummary(snapshot, [node.id], Date.now(), failed)
+    : undefined;
   const ticketCount = ticketProgress?.byNode[node.id];
   const work = snapshot.work?.byNode[node.id];
   const open = new Set(work?.openPrs.map((pr) => pr.key));
@@ -318,10 +322,14 @@ export function buildSectionBrief(
       specClosureLabel(progress, node.id),
       `GitHub ticket states read ${progress?.at ? stamp(progress.at) : 'not recorded'}; ${progress?.reason ?? 'Explicit spec membership unavailable'}`,
       'Built from ticket closure does not establish merged, deployed or live',
-      ...(node.units.length ? [] : ['Scope: pending approved weights and audit evidence']),
+      ...(features !== undefined || node.units.length
+        ? []
+        : ['Scope: pending approved weights and audit evidence']),
       ...(ticketProgress
         ? [
-            `Ticket completion: ${ticketWords(ticketCount)}`,
+            ...(features !== undefined
+              ? ['Features · ' + featureWords(features), 'Bugs · open · ' + bugWords(features)]
+              : [`Ticket completion: ${ticketWords(ticketCount)}`]),
             `Issue census: ${ticketProgress.at ? stamp(ticketProgress.at) : 'pending'}; ${ticketProgress.complete ? 'complete' : 'incomplete'}; unplaced ${ticketProgress.unplaced.length}; missing ${ticketProgress.missing.length}`,
             'Ticket closure does not establish reviewed, merged, deployed or live scope.',
           ]
@@ -334,12 +342,16 @@ export function buildSectionBrief(
       ...(snapshot.work?.error ? [snapshot.work.error] : []),
       ...(work
         ? [
-            ...(node.units.length
+            ...(features === undefined && node.units.length
               ? [
                   `Scope: live ${pct(work.shares.live)}, merged not live ${pct(work.shares.merged)}, built not merged ${pct(work.shares.built)}, planned ${pct(work.shares.planned)}`,
                 ]
               : []),
-            `Scope estimate: ${work.scope.pending ? 'pending' : 'recorded'} · ${work.scope.reason}`,
+            ...(features !== undefined
+              ? []
+              : [
+                  `Scope estimate: ${work.scope.pending ? 'pending' : 'recorded'} · ${work.scope.reason}`,
+                ]),
             `Review collection: ${work.review.complete ? 'complete' : 'incomplete'}`,
             ...(work.missing.length ? [`Missing context: ${work.missing.join(', ')}`] : []),
           ]

@@ -22,6 +22,7 @@ import { readProject } from '../readers/project.ts';
 import { refreshWork, emptyWorkCache, type WorkCache } from '../readers/work-github.ts';
 import { readSourceFindings } from '../readers/source-findings.ts';
 import { buildTicketProgress } from '../core/ticket-progress.ts';
+import { classificationEnabled, classifyTickets } from '../core/ticket-classification.ts';
 import { buildWork, closingFrom, withWork } from '../core/work.ts';
 import { readUnitScores, readUnitScoreStore } from '../readers/unit-audit.ts';
 import { sectionScores } from '../core/unit-scores.ts';
@@ -227,6 +228,9 @@ function writeSnapshot(cache: GithubCache): void {
         loadingBay: buildLoadingBay(workCache, project.ledgerPrReadyLabel ?? null),
         ...(project.progress ? { progressBasis: project.progress.basis } : {}),
         ...(ticketProgress ? { ticketProgress } : {}),
+        ...(ticketProgress && classificationEnabled(project)
+          ? { ticketClassification: classifyTickets(ticketProgress, workCache.issues, project) }
+          : {}),
       },
       work,
     ),

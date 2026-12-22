@@ -98,3 +98,42 @@
   background: transparent;
   color: #fff;
 }
+
+.feature-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3px 8px;
+  min-width: 0;
+  font: 12px/1.35 var(--font-mono);
+  color: var(--ink);
+  text-transform: none;
+  letter-spacing: normal;
+}
+.feature-row > .bar {
+  flex-basis: 100%;
+  height: 12px;
+}
+.feature-row [data-tone='major'] {
+  background: var(--open);
+}
+.feature-row [data-tone='unclassified'] {
+  background: repeating-linear-gradient(
+    45deg,
+    var(--paper),
+    var(--paper) 3px,
+    var(--muted) 3px,
+    var(--muted) 4px
+  );
+}
+
+.feature-note {
+  color: var(--muted);
+  font: 13px/1.35 var(--font-sans);
+}
+.feature-row > span {
+  min-width: 0;
+  text-wrap: balance;
+  font-variant-numeric: tabular-nums;
+}

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { featureSummary } from './feature-summary.ts';
 import { useState, type ReactNode } from 'react';
 import type { NodeView, Snapshot } from '../core/contract.ts';
 import {
@@ -50,12 +51,18 @@ export function SectionCallout(props: {
       close={props.close}
     >
       <p className="section-context">{n.text}</p>
-      {props.snapshot.ticketProgress &&
+      {!props.snapshot.ticketClassification &&
+      props.snapshot.ticketProgress &&
       ticketProgressCurrent(props.snapshot.ticketProgress, props.now, props.ticketFailed) ? (
         <DaysLeft counts={props.snapshot.ticketProgress.byNode[n.id]} />
       ) : null}
       {ticketCountMap(props.snapshot) ? (
         <TicketDetails
+          features={
+            props.snapshot.ticketClassification
+              ? featureSummary(props.snapshot, [n.id], props.now, props.ticketFailed)
+              : undefined
+          }
           counts={props.snapshot.ticketProgress?.byNode[n.id]}
           bugs={props.snapshot.ticketProgress?.bugs?.byNode[n.id]}
           questions={props.snapshot.ticketProgress?.skipped?.filter((t) => t.section === n.id)}

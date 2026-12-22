@@ -140,3 +140,60 @@ it('still accepts the old re-check settings in either place, never both (#215)',
     }),
   ).toThrow();
 });
+
+it('accepts only qualified feature issue keys from configured repositories', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'reviewed-features-'));
+  const path = join(directory, 'project.json');
+  const read = (featureIssues: string[]) => {
+    const progress = { basis: 'ticket-count', repositories: {}, bugLabels: ['bug'], featureIssues };
+    writeFileSync(path, JSON.stringify({ ...fixture, progress }));
+    return readProject(path).project.progress;
+  };
+  expect(read(['Example/app#10'])).toMatchObject({ featureIssues: ['Example/app#10'] });
+  for (const key of ['#10', 'Example/app#0', 'Example/app#*', 'Other/app#10']) {
+    expect(() => read([key])).toThrow();
+  }
+});
+
+function classifiedProject(settings: Record<string, string[]>) {
+  const path = join(mkdtempSync(join(tmpdir(), 'classified-project-')), 'project.json');
+  const progress = { basis: 'ticket-count', repositories: {}, ...settings };
+  writeFileSync(path, JSON.stringify({ ...fixture, progress }));
+  return readProject(path).project.progress;
+}
+
+it('requires bug tracking for every classification opt-in, leaving ordinary projects unchanged', () => {
+  const settings: Record<string, string[]>[] = [
+    { featureLabels: ['feature'] },
+    { featureIssues: ['Example/app#1'] },
+    { featureUnits: ['U1'] },
+    { majorBugLabels: ['critical'] },
+    { minorBugLabels: ['minor'] },
+  ];
+  for (const setting of settings) {
+    expect(() => classifiedProject(setting)).toThrow(/bugLabels/);
+    expect(() => classifiedProject({ ...setting, bugLabels: [] })).toThrow(/bugLabels/);
+  }
+  expect(classifiedProject({ featureLabels: [], bugLabels: [] })).toBeTruthy();
+  expect(classifiedProject({})).toBeTruthy();
+});
+
+it('rejects uncovered severity labels and accepts exact or enclosing bug prefixes', () => {
+  for (const name of ['majorBugLabels', 'minorBugLabels']) {
+    expect(() => classifiedProject({ bugLabels: ['bug'], [name]: ['bug:major'] })).toThrow(
+      /bugLabels/,
+    );
+    expect(() =>
+      classifiedProject({ bugLabels: ['severity:high'], [name]: ['severity:*'] }),
+    ).toThrow(/bugLabels/);
+    expect(() =>
+      classifiedProject({ bugLabels: ['severity:*'], [name]: ['severity:high', 'other'] }),
+    ).toThrow(/bugLabels/);
+    expect(
+      classifiedProject({
+        bugLabels: ['bug', 'severity:*'],
+        [name]: ['bug', 'severity:high', 'severity:low*'],
+      }),
+    ).toBeTruthy();
+  }
+});

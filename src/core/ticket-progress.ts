@@ -135,7 +135,7 @@ export interface BugCounts {
   readonly totals: TicketCounts;
 }
 type Kind = 'work' | 'bug' | 'question';
-const matches = (labels: readonly string[], patterns: readonly string[] = []): boolean =>
+export const matches = (labels: readonly string[], patterns: readonly string[] = []): boolean =>
   labels.some((label) =>
     patterns.some((p) => (p.endsWith('*') ? label.startsWith(p.slice(0, -1)) : label === p)),
   );
