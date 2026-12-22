@@ -81,6 +81,112 @@ const complete = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+describe('a long Sync shows its progress and says when it continues', () => {
+  it('polls the collector progress while the Sync request is open', async () => {
+    const seen: SyncUi[] = [];
+    let release: (() => void) | undefined;
+    const fetcher: typeof fetch = () =>
+      new Promise((resolve) => {
+        release = () => resolve(new Response(JSON.stringify(complete())));
+      });
+    const steps = [
+      { step: 'cards', done: 37, total: null },
+      { step: 'map-gaps', done: 840, total: 1090 },
+    ];
+    let polls = 0;
+    const final = runSync({
+      fetcher,
+      search: '',
+      sources: {
+        snapshot: async () => ticketSnapshot(),
+        agents: async () => agents,
+        versions: async () => versions,
+        progress: async () => {
+          const step = steps[Math.min(polls++, steps.length - 1)]!;
+          if (polls >= 3) release?.();
+          return {
+            schema: 'work-map-sync-progress/1',
+            startedAt: new Date(started + 500).toISOString(),
+            at: new Date(started + 200_000).toISOString(),
+            ...step,
+          };
+        },
+      },
+      progress: (s) => seen.push(s),
+      // The request goes out at `started`; progress is read 200 s into the collector's run.
+      now: (() => {
+        let calls = 0;
+        return () => (calls++ ? started + 200_000 : started);
+      })(),
+      pollMs: 5,
+    });
+    expect(await final).toMatchObject({ state: 'complete' });
+    const messages = seen.map((s) => ('message' in s ? s.message : ''));
+    expect(messages).toContain('Reading GitHub tickets and PRs: 37 pages · 3 min 20 s');
+    expect(messages).toContain('Reading map gaps: 840 of 1,090 PRs · 3 min 20 s');
+  });
+  it('a progress file from an earlier Sync is not shown', async () => {
+    const seen: SyncUi[] = [];
+    let release: (() => void) | undefined;
+    const fetcher: typeof fetch = () =>
+      new Promise((resolve) => {
+        release = () => resolve(new Response(JSON.stringify(complete())));
+      });
+    await runSync({
+      fetcher,
+      search: '',
+      sources: {
+        snapshot: async () => ticketSnapshot(),
+        agents: async () => agents,
+        versions: async () => versions,
+        progress: async () => {
+          release?.();
+          return {
+            schema: 'work-map-sync-progress/1',
+            startedAt: new Date(started - 3_600_000).toISOString(),
+            at: new Date(started - 3_000_000).toISOString(),
+            step: 'map-gaps',
+            done: 1,
+            total: 2,
+          };
+        },
+      },
+      progress: (s) => seen.push(s),
+      now: () => started,
+      pollMs: 5,
+    });
+    expect(seen.map((s) => ('message' in s ? s.message : ''))).not.toContain(
+      'Reading map gaps: 1 of 2 PRs · 0 s',
+    );
+  });
+  it('map gaps cut short by their bound say how far they got and that Sync continues them', async () => {
+    const { final } = await sync(
+      complete(),
+      async () =>
+        ({
+          ...ticketSnapshot(),
+          mapGaps: {
+            schema: 'work-map-gaps/1',
+            repo: 'Demo/product',
+            mapDigest: 'a'.repeat(64),
+            checkedAt: later,
+            at: null,
+            complete: false,
+            reason: 'bound',
+            prsExpected: 1090,
+            prsRead: 840,
+            gapFiles: 0,
+            lastKnown: null,
+          } as unknown as Snapshot['mapGaps'],
+        }) as Snapshot,
+    );
+    expect(final).toMatchObject({ state: 'incomplete' });
+    expect(final && 'message' in final && final.message).toContain(
+      'map gaps 840 of 1,090 PRs read; Sync again to continue',
+    );
+  });
+});
+
 describe('runSync, a plain function (#181)', () => {
   it('a ticket map completes; any re-check word from an older server is ignored', async () => {
     const { final, seen } = await sync(complete({ recheck: 'started' }));

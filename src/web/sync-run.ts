@@ -8,6 +8,7 @@ import { ticketCountMap } from '../core/ticket-progress.ts';
 import type { VersionsSnapshot } from '../core/versions.ts';
 import { mapPath } from './map-path.ts';
 import { ticketSyncOutcome } from './ticket-sync.ts';
+import { syncProgressMessage } from '../core/sync-progress.ts';
 
 export type SyncUi =
   | { state: 'idle' }
@@ -19,6 +20,8 @@ export interface SyncSources {
   readonly snapshot: () => Promise<Snapshot>;
   readonly agents: () => Promise<AgentsSnapshot>;
   readonly versions: () => Promise<VersionsSnapshot>;
+  /** The collector's progress file, read while the Sync request is open. */
+  readonly progress?: (() => Promise<unknown>) | undefined;
 }
 
 /** Whether the browser's site versions are as new as this completed Sync says they must be. */
@@ -53,17 +56,37 @@ export async function runSync(input: {
   readonly progress: (state: SyncUi) => void;
   readonly live?: (() => boolean) | undefined;
   readonly now?: (() => number) | undefined;
+  /** How often the progress file is read while the Sync runs. */
+  readonly pollMs?: number | undefined;
 }): Promise<SyncUi | null> {
   const live = input.live ?? (() => true);
   const now = input.now ?? Date.now;
-  const syncRequestedAt = new Date(now()).toISOString();
+  const requestedAt = now();
+  const syncRequestedAt = new Date(requestedAt).toISOString();
   input.progress({ state: 'busy', message: 'Reading GitHub and round context…' });
+  // A first full read takes minutes: show the collector's own progress until the request answers.
+  let open = true;
+  const readProgress = input.sources.progress;
+  const poll = async (read: () => Promise<unknown>): Promise<void> => {
+    await new Promise((resolve) => setTimeout(resolve, input.pollMs ?? 2_000));
+    if (!open) return;
+    const message = syncProgressMessage(await read().catch(() => null), requestedAt, now());
+    if (open && message && live()) input.progress({ state: 'busy', message });
+    if (open) await poll(read);
+  };
+  const polling = readProgress ? poll(readProgress) : Promise.resolve();
   try {
-    const response = await input.fetcher(mapPath('/sync', input.search), {
-      method: 'POST',
-      credentials: 'omit',
-      headers: { 'X-Work-Map-Sync': '1', 'Content-Type': 'application/json' },
-    });
+    let response: Response;
+    try {
+      response = await input.fetcher(mapPath('/sync', input.search), {
+        method: 'POST',
+        credentials: 'omit',
+        headers: { 'X-Work-Map-Sync': '1', 'Content-Type': 'application/json' },
+      });
+    } finally {
+      open = false;
+      await polling;
+    }
     if (!response.ok) throw new Error('Sync request failed');
     const parsed = SyncResultSchema.safeParse(await response.json().catch(() => null));
     if (!parsed.success) throw new Error('Sync response unavailable');
@@ -118,9 +141,12 @@ export async function runSync(input: {
       serverWarnings.length || !versionsCurrent(result, versionRead[0])
         ? ' · site versions pending (warning)'
         : '';
+    const gaps = snapshotRead.value.mapGaps;
     const readWarning =
-      snapshotRead.value.mapGaps && !snapshotRead.value.mapGaps.complete
-        ? ' · map gaps pending'
+      gaps && !gaps.complete
+        ? gaps.prsExpected > 0 && gaps.prsRead < gaps.prsExpected
+          ? ` · map gaps ${gaps.prsRead.toLocaleString('en-AU')} of ${gaps.prsExpected.toLocaleString('en-AU')} PRs read; Sync again to continue`
+          : ' · map gaps pending'
         : '';
     if (ticketCountMap(snapshotRead.value)) {
       const outcome = ticketSyncOutcome(snapshotRead.value, null, syncRequestedAt, now());

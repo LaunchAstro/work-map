@@ -8,6 +8,7 @@ import {
   isLocalSyncRequest,
   isLocalReadRequest,
   runCollector,
+  SYNC_DEADLINE_MS,
   syncEvidence,
 } from '../src/cli/map-sync.ts';
 import { SyncResultSchema } from '../src/core/sync.ts';
@@ -182,6 +183,32 @@ describe('manual data sync', () => {
       );
     },
   );
+  it('gives a Sync collector a long bounded deadline and passes its stop time on, so a first full read fits one press', async () => {
+    const app = mkdtempSync(join(tmpdir(), 'map-sync-stop-'));
+    const { mkdirSync, readFileSync } = await import('node:fs');
+    mkdirSync(join(app, 'src/cli'), { recursive: true });
+    const argv = join(app, 'argv.json');
+    writeFileSync(
+      join(app, 'src/cli/generate.ts'),
+      `require('fs').writeFileSync(${JSON.stringify(argv)}, JSON.stringify(process.argv.slice(2)));`,
+    );
+    // A first full read takes about eight minutes, map gaps more: the old five-minute cut-off stopped it.
+    expect(SYNC_DEADLINE_MS).toBeGreaterThanOrEqual(20 * 60_000);
+    expect(SYNC_DEADLINE_MS).toBeLessThanOrEqual(30 * 60_000);
+    const before = Date.now();
+    await runCollector('github', {
+      app,
+      data: app,
+      project: 'fixed',
+      roadmap: 'fixed',
+      node: process.execPath,
+    });
+    const args = JSON.parse(readFileSync(argv, 'utf8')) as string[];
+    expect(args.slice(0, 2)).toEqual(['github', '--sync']);
+    const stopAt = Date.parse(args[args.indexOf('--stop-at') + 1] ?? '');
+    expect(stopAt).toBeGreaterThanOrEqual(before + SYNC_DEADLINE_MS);
+    expect(stopAt).toBeLessThanOrEqual(Date.now() + SYNC_DEADLINE_MS);
+  });
   it('times out an owned child group including a resistant descendant before allowing another run', async () => {
     const app = mkdtempSync(join(tmpdir(), 'map-sync-child-'));
     const { mkdirSync, existsSync } = await import('node:fs');

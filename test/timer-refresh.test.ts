@@ -194,3 +194,14 @@ it('the manual Sync still refreshes the cards, reading only what changed', () =>
   ]);
   expect(Date.parse(workAt())).toBeGreaterThan(Date.parse(before));
 });
+
+it('a Sync leaves its progress for the page: the steps it went through, ending done', () => {
+  collect('--sync');
+  const progress = JSON.parse(readFileSync(join(data, 'sync-progress.json'), 'utf8')) as {
+    schema: string;
+    step: string;
+    startedAt: string;
+  };
+  expect(progress).toMatchObject({ schema: 'work-map-sync-progress/1', step: 'done' });
+  expect(Number.isFinite(Date.parse(progress.startedAt))).toBe(true);
+});

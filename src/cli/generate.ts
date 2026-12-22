@@ -16,6 +16,7 @@ const { values, positionals } = parseArgs({
     project: { type: 'string' },
     sync: { type: 'boolean', default: false },
     full: { type: 'boolean', default: false },
+    'stop-at': { type: 'string' },
   },
 });
 const mode = positionals[0];

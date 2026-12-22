@@ -636,3 +636,46 @@ it('rechecks an open inventory after it merges before treating its comparison as
   expect(queries).toBe(3);
   expect(result.report).toMatchObject({ complete: true, gapFiles: 2 });
 });
+
+it('finishes a large first census in one run when the Sync gives it a longer budget, reporting progress', async () => {
+  let time = 0;
+  const seen: [number, number][] = [];
+  const many = Array.from({ length: 600 }, (_, i) => pr(i + 1));
+  const reader = async (args: readonly string[]): Promise<string> => {
+    if (args[1] === 'rate_limit') return limits;
+    // Each query takes two seconds: 30 file batches and 6 rechecks pass the old 45-second bound.
+    time += 2000;
+    return response(
+      args,
+      Object.fromEntries(
+        many.map((p) => [
+          p.number,
+          { headRefOid: head, baseRefOid: base, files: files(['orphan']) },
+        ]),
+      ),
+    );
+  };
+  const short = await refreshMapGaps({
+    map,
+    prs: many,
+    inventoryComplete: true,
+    run: reader,
+    now,
+    clock: () => time,
+  });
+  expect(short.report.complete).toBe(false);
+  time = 0;
+  const result = await refreshMapGaps({
+    map,
+    prs: many,
+    inventoryComplete: true,
+    run: reader,
+    now,
+    clock: () => time,
+    budgetMs: 600_000,
+    progress: (read, expected) => seen.push([read, expected]),
+  });
+  expect(result.report).toMatchObject({ complete: true, prsRead: 600, prsExpected: 600 });
+  expect(seen.at(-1)).toEqual([600, 600]);
+  expect(seen.map(([read]) => read)).toEqual(seen.map(([read]) => read).toSorted((a, b) => a - b));
+});

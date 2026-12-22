@@ -18,6 +18,7 @@ writeFileSync(join(dist, 'assets', 'a.js'), 'js');
 writeFileSync(join(data, 'snapshot.json'), '{}');
 writeFileSync(join(data, 'versions.json'), '{}');
 writeFileSync(join(data, 'maps.json'), '[]');
+writeFileSync(join(data, 'sync-progress.json'), '{}');
 // Files the retired audit, scan and re-check jobs left behind.
 for (const name of [
   'audit.json',
@@ -40,6 +41,8 @@ describe('the local server', () => {
     expect(fileFor('/data/snapshot.json', roots)).toMatch(/snapshot\.json$/);
     expect(fileFor('/data/versions.json', roots)).toMatch(/versions\.json$/);
     expect(fileFor('/data/maps.json', roots)).toMatch(/maps\.json$/);
+    // A long Sync's progress, which the page reads while it waits.
+    expect(fileFor('/data/sync-progress.json', roots)).toMatch(/sync-progress\.json$/);
   });
 
   it('no longer serves the retired audit, scan and re-check files', () => {

@@ -7,6 +7,7 @@ import { failedVersions, refreshVersions } from '../readers/versions.ts';
 import { refreshMapGaps } from '../readers/map-gaps.ts';
 import { currentMapGapReport, mapGapCollectionFailure } from '../core/map-gaps.ts';
 import { createHash } from 'node:crypto';
+import type { SyncProgress, SyncStep } from '../core/sync-progress.ts';
 
 import {
   appendFileSync,
@@ -77,6 +78,8 @@ const { values, positionals } = parseArgs({
     // #242: github alone is the automatic refresh (the merge panel; the cards only after a new merge).
     sync: { type: 'boolean', default: false },
     full: { type: 'boolean', default: false },
+    // The Sync button's stop time (map-sync.ts): map gaps get what is left of it.
+    'stop-at': { type: 'string' },
   },
 });
 const data = resolve(values.data);
@@ -104,6 +107,32 @@ const ownedSectionsOf = (map: SectionMapFile | null): { ownedSections?: string[]
         ),
       }
     : {};
+const syncStartedAt = new Date().toISOString();
+/** A Sync's progress for the page (sync-progress.ts); the timer writes none. */
+function syncProgress(step: SyncStep, done = 0, total: number | null = null): void {
+  if (!explicitSync) return;
+  try {
+    writeAtomic('sync-progress.json', {
+      schema: 'work-map-sync-progress/1',
+      startedAt: syncStartedAt,
+      at: new Date().toISOString(),
+      step,
+      done,
+      total,
+    } satisfies SyncProgress);
+  } catch {
+    // Progress is a courtesy; the read goes on without it.
+  }
+}
+/** Map gaps' bound: 45 seconds for the timer's runs, the rest of the Sync's time (less two minutes) for Sync. */
+const MAP_GAP_MIN_MS = 45_000;
+const MAP_GAP_MAX_MS = 15 * 60_000;
+function mapGapBudget(): number {
+  if (!explicitSync) return MAP_GAP_MIN_MS;
+  const stopAt = Date.parse(values['stop-at'] ?? '');
+  const left = Number.isFinite(stopAt) ? stopAt - Date.now() - 120_000 : 10 * 60_000;
+  return Math.max(MAP_GAP_MIN_MS, Math.min(MAP_GAP_MAX_MS, left));
+}
 function writeAtomic(name: string, value: unknown): void {
   const path = join(data, name);
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
@@ -357,6 +386,7 @@ async function refreshExtras(work: WorkCache, tagged: (reader: string) => GhRun)
     previousGapReport = readJson<unknown>(join(data, 'map-gaps.json'), null);
     const map = readJson<SectionMapFile | null>(sectionPath, null);
     if (map?.repo === project.productRepo) {
+      syncProgress('map-gaps');
       const gaps = await refreshMapGaps({
         map,
         prs: [...(work.mergedPrs ?? []), ...work.prs],
@@ -365,6 +395,8 @@ async function refreshExtras(work: WorkCache, tagged: (reader: string) => GhRun)
         now: new Date(),
         previousCache: readJson<unknown>(join(data, 'map-gap-cache.json'), null),
         previousReport: previousGapReport,
+        budgetMs: mapGapBudget(),
+        progress: (read, expected) => syncProgress('map-gaps', read, expected),
       });
       writeAtomic('map-gap-cache.json', gaps.cache);
       writeAtomic('map-gaps.json', gaps.report);
@@ -406,6 +438,7 @@ async function refreshExtras(work: WorkCache, tagged: (reader: string) => GhRun)
     return;
   }
   // TN-50: a read that breaks keeps the last sites, pending with their dates, not an empty card.
+  syncProgress('versions');
   const checkedAt = new Date();
   try {
     const versions = await refreshVersions({
@@ -451,6 +484,7 @@ async function github(): Promise<void> {
       return out;
     };
   const scope: GithubScope = githubScope({ sync: values.sync, full: values.full });
+  syncProgress('cards');
   const asked = Math.max(MIN_FLOOR, Number(values.floor) || MIN_FLOOR);
   const floor = scope === 'timer' ? Math.max(LIGHT_FLOOR, asked) : asked;
   const res = await refresh({
@@ -472,6 +506,7 @@ async function github(): Promise<void> {
         now: new Date(),
         scope: scope === 'full' ? 'all' : 'changed',
         floor,
+        progress: (pages) => syncProgress('cards', pages),
         // Search can lag a merge by seconds; after one, the product repository is read directly.
         ...(mergedSince(res.cache.prs, oldWork.at) ? { alwaysRead: [project.productRepo] } : {}),
       })
@@ -515,11 +550,13 @@ async function github(): Promise<void> {
     )
       throw new Error('GitHub or planning read incomplete. Last checkpoint retained.');
     if (explicitSync) await refreshExtras(work, tagged);
+    syncProgress('publishing');
     publish(res.cache, work, readCards);
   } catch (error) {
     log.snapshotError = (error instanceof Error ? error.message : String(error)).slice(0, 500);
   }
   if (log.error !== undefined || log.snapshotError !== undefined) process.exitCode = 1;
+  syncProgress(process.exitCode === 1 ? 'failed' : 'done');
   log.ms = Date.now() - started;
   appendFileSync(join(data, 'runs.jsonl'), `${JSON.stringify(log)}\n`);
   console.log(JSON.stringify(log));

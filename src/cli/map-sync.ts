@@ -45,18 +45,24 @@ export function isLocalSyncRequest(
     (req.headers['content-length'] === undefined || req.headers['content-length'] === '0')
   );
 }
+/**
+ * How long the Sync button's GitHub read may run. A first full read takes about eight minutes and its map gaps
+ * several more; the collector gets the stop time and fits its map-gap read inside it.
+ */
+export const SYNC_DEADLINE_MS: number = 25 * 60_000;
 export async function runCollector(
   mode: 'github' | 'agents',
   settings: SyncSettings,
-  deadline = 300_000,
+  deadline: number = mode === 'github' ? SYNC_DEADLINE_MS : 300_000,
 ): Promise<void> {
+  const stopAt = new Date(Date.now() + deadline).toISOString();
   const child = spawn(
     settings.node,
     [
       join(settings.app, 'src/cli/generate.ts'),
       mode,
       // #242: the Sync button reads the cards that changed too; the timer alone reads only the merge panel.
-      ...(mode === 'github' ? ['--sync'] : []),
+      ...(mode === 'github' ? ['--sync', '--stop-at', stopAt] : []),
       '--project',
       settings.project,
       '--repo-root',

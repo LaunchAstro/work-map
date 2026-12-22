@@ -469,8 +469,10 @@ export async function refreshWork(input: {
    * last read, Sync names the product repository: GitHub's search index can lag the merge by seconds, its direct reads do not.
    */
   alwaysRead?: readonly string[];
+  /** Pages read so far, after each GitHub page. */
+  progress?: (pages: number) => void;
 }): Promise<WorkCache> {
-  const { project, run, now } = input;
+  const { project, now } = input;
   const floor = Math.max(MIN_FLOOR, input.floor ?? MIN_FLOOR);
   const old = input.cache.project === project.id ? input.cache : emptyWorkCache(project.id);
   const issueFields = input.verifyTransfers ? 'id ' + ISSUE_FIELDS : ISSUE_FIELDS;
@@ -517,6 +519,11 @@ export async function refreshWork(input: {
   let ledgerComplete = true;
   let censusFinished = false;
   let pages = 0;
+  const pageRun = async (args: readonly string[]): Promise<string> => {
+    const out = await input.run(args);
+    if (args[1] === 'graphql') input.progress?.(pages);
+    return out;
+  };
   try {
     const limits = z
       .object({
@@ -525,7 +532,7 @@ export async function refreshWork(input: {
           graphql: z.object({ remaining: z.number() }),
         }),
       })
-      .parse(JSON.parse(await run(['api', 'rate_limit'])));
+      .parse(JSON.parse(await pageRun(['api', 'rate_limit'])));
     let remaining = Math.min(limits.resources.core.remaining, limits.resources.graphql.remaining);
     if (remaining < floor) throw new Error(`GitHub reserve reached (${remaining} left)`);
     // #242: what changed since the oldest repository mark, less the usual overlap for search-index lag.
@@ -536,7 +543,13 @@ export async function refreshWork(input: {
     if (changedOnly && !backstop) {
       const since =
         Math.min(...project.repos.map((r) => Date.parse(old.reposThrough?.[r] ?? ''))) - OVERLAP_MS;
-      const probe = await probeChanges({ repos: project.repos, since, run, remaining, floor });
+      const probe = await probeChanges({
+        repos: project.repos,
+        since,
+        run: pageRun,
+        remaining,
+        floor,
+      });
       remaining = probe.remaining;
       changes =
         probe.changes ??
@@ -614,7 +627,7 @@ export async function refreshWork(input: {
         ];
         if (cursor) args.push('-f', `cursor=${cursor}`);
         // oxlint-disable-next-line no-await-in-loop -- pagination needs the preceding cursor and remaining budget
-        const answer = Answer.parse(JSON.parse(await run(args))).data;
+        const answer = Answer.parse(JSON.parse(await pageRun(args))).data;
         remaining = answer.rateLimit.remaining;
         const page = answer.repository.issues;
         if (!page) throw new Error('GitHub answered no issues');
@@ -663,7 +676,7 @@ export async function refreshWork(input: {
         ];
         if (cursor) args.push('-f', `cursor=${cursor}`);
         // oxlint-disable-next-line no-await-in-loop -- pagination needs the preceding cursor and remaining budget
-        const answer = RelationsAnswer.parse(JSON.parse(await run(args))).data;
+        const answer = RelationsAnswer.parse(JSON.parse(await pageRun(args))).data;
         remaining = answer.rateLimit.remaining;
         const page = answer.repository.issues;
         for (const r of page.nodes) {
@@ -746,7 +759,7 @@ export async function refreshWork(input: {
           ];
           if (cursor) args.push('-f', `cursor=${cursor}`);
           // oxlint-disable-next-line no-await-in-loop -- pagination needs its cursor and current reserve
-          const answer = Answer.parse(JSON.parse(await run(args))).data;
+          const answer = Answer.parse(JSON.parse(await pageRun(args))).data;
           remaining = answer.rateLimit.remaining;
           const page = answer.repository.pullRequests;
           if (!page) throw new Error(`GitHub answered no ${state.toLowerCase()} PRs`);
@@ -810,7 +823,7 @@ export async function refreshWork(input: {
       const query = `query($owner:String!,$name:String!) { rateLimit { cost remaining } repository(owner:$owner,name:$name) { member: issue(number:${number}) { ${issueFields} } } }`;
       const raw = JSON.parse(
         // oxlint-disable-next-line no-await-in-loop -- each read checks the remaining reserve
-        await run([
+        await pageRun([
           'api',
           'graphql',
           '-f',
@@ -874,7 +887,7 @@ export async function refreshWork(input: {
           .parse(
             JSON.parse(
               // oxlint-disable-next-line no-await-in-loop -- each read spends the reserve the last one reported
-              await run([
+              await pageRun([
                 'api',
                 'graphql',
                 '-f',
@@ -934,7 +947,7 @@ export async function refreshWork(input: {
           .parse(
             JSON.parse(
               // oxlint-disable-next-line no-await-in-loop -- each batch spends the reserve the last one reported
-              await run([
+              await pageRun([
                 'api',
                 'graphql',
                 '-f',

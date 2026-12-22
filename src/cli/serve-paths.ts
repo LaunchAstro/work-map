@@ -6,7 +6,13 @@
 import { realpathSync, statSync } from 'node:fs';
 import { extname, join, sep } from 'node:path';
 
-const DATA_FILES = new Set(['snapshot.json', 'agents.json', 'versions.json', 'maps.json']);
+const DATA_FILES = new Set([
+  'snapshot.json',
+  'agents.json',
+  'versions.json',
+  'maps.json',
+  'sync-progress.json',
+]);
 
 /** The real file for `rel` inside `root`, or null for anything that leaves it, a symlink out included. */
 export function resolveInside(root: string, rel: string): string | null {
