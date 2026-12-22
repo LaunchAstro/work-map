@@ -11,12 +11,15 @@ export type SyncResult = (
   versionsAt?: string | undefined;
   /** Faults that do not make Sync incomplete, such as the site version read (#206). */
   warnings?: string[] | undefined;
+  /** Plain notes, such as a sandbox site that runs an older build. */
+  notes?: string[] | undefined;
 };
 const time = z.string().refine((at) => Number.isFinite(Date.parse(at)));
 const versions = {
   versionsRequired: z.boolean(),
   versionsAt: time.optional(),
   warnings: z.array(z.string()).optional(),
+  notes: z.array(z.string()).optional(),
 };
 export const SyncResultSchema: z.ZodType<SyncResult> = z.discriminatedUnion('status', [
   z.object({

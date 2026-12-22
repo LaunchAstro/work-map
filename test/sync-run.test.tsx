@@ -187,6 +187,60 @@ describe('a long Sync shows its progress and says when it continues', () => {
   });
 });
 
+describe('site versions on the Sync line', () => {
+  it('names the live site and the reason, and keeps the Sync complete', async () => {
+    const { final } = await sync(
+      complete({
+        versionsRequired: true,
+        versionsAt: later,
+        warnings: ['shop.example.com (live) runs a build that is not on main (bbbbbbbb)'],
+      }),
+    );
+    expect(final).toMatchObject({ state: 'complete' });
+    const message = final && 'message' in final ? final.message : '';
+    expect(message).toContain(
+      'shop.example.com (live) runs a build that is not on main (bbbbbbbb) (warning)',
+    );
+    expect(message).not.toContain('site versions pending');
+  });
+  it('a sandbox difference is a plain note, and its pending row does not count against the Sync', async () => {
+    const seen: SyncUi[] = [];
+    const final = await runSync({
+      fetcher: reply(
+        complete({
+          versionsRequired: true,
+          versionsAt: later,
+          notes: ['sandbox.example.com (sandbox) runs a build that is not on main (bbbbbbbb)'],
+        }),
+      ),
+      search: '',
+      sources: {
+        snapshot: async () => ticketSnapshot(),
+        agents: async () => agents,
+        versions: async () =>
+          ({
+            checkedAt: later,
+            sites: [
+              { name: 'shop.example.com', role: 'live', state: 'current' },
+              { name: 'sandbox.example.com', role: 'sandbox', state: 'pending' },
+            ],
+          }) as unknown as VersionsSnapshot,
+      },
+      progress: (s) => seen.push(s),
+      now: (() => {
+        let calls = 0;
+        return () => (calls++ ? started + 10_000 : started);
+      })(),
+    });
+    expect(final).toMatchObject({ state: 'complete' });
+    const message = final && 'message' in final ? final.message : '';
+    expect(message).toContain(
+      'note: sandbox.example.com (sandbox) runs a build that is not on main (bbbbbbbb)',
+    );
+    expect(message).not.toContain('warning');
+  });
+});
+
 describe('runSync, a plain function (#181)', () => {
   it('a ticket map completes; any re-check word from an older server is ignored', async () => {
     const { final, seen } = await sync(complete({ recheck: 'started' }));
@@ -198,11 +252,11 @@ describe('runSync, a plain function (#181)', () => {
   });
   it('a site version fault is a warning on a complete Sync, not incomplete (#206)', async () => {
     const { final } = await sync(
-      complete({ versionsRequired: true, warnings: ['Site version read is incomplete'] }),
+      complete({ versionsRequired: true, warnings: ['Site versions could not be read'] }),
     );
     expect(final).toMatchObject({ state: 'complete' });
     expect(final && 'message' in final && final.message).toContain(
-      'site versions pending (warning)',
+      'Site versions could not be read (warning)',
     );
   });
   it('a map without a ticket census completes once GitHub is read, with no audit run', async () => {

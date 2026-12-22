@@ -248,6 +248,7 @@ export async function refreshVersions(input: {
     const lastKnown = lastKnownOf(input.previous, previous);
     views.push({
       name: site.name,
+      ...(site.role ? { role: site.role } : {}),
       origin: site.origin,
       buildUrl: site.origin + site.buildPath,
       state: merges === null ? 'pending' : 'current',
@@ -301,6 +302,7 @@ export function failedVersions(
     main: null,
     sites: (previous?.repo === repo ? previous.sites : []).map((site) => ({
       name: site.name,
+      role: site.role,
       origin: site.origin,
       buildUrl: site.buildUrl,
       state: 'pending',

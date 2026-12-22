@@ -468,5 +468,6 @@ Optional. Lists public sites whose served build is compared with `productRepo`, 
 - `origin`: `https://` and a host name with a dot, nothing after it (no path, port or trailing slash), and no user name or password.
 - `buildPath`: starts with `/`, ends with `.json`, and uses letters, digits, `/`, `_` and `-`.
 - `metaName`: 1 to 100 letters, digits, `_` or `-`.
+- `role`: optional, `live` (the default) or `sandbox`. Sync names a live site that runs a build off main, or is behind it, as a warning with the reason. A sandbox that differs from main is only a note, and the card marks it as the sandbox. Neither makes Sync incomplete.
 
 The site must serve a JSON file at `origin` + `buildPath` with a `build` field: twelve lowercase hex characters of a git revision. Its home page must carry exactly one `<meta name="<metaName>" content="<the same build>">`. A build ending in `-dirty` is read but cannot be compared. An invalid file shows the version card as pending and does not stop the rest of the map.

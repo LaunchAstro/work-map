@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import { refreshVersions } from '../src/readers/versions.ts';
-import { currentVersions } from '../src/core/versions.ts';
+import { failedVersions, refreshVersions } from '../src/readers/versions.ts';
+import { currentVersions, VersionSitesSchema } from '../src/core/versions.ts';
 
 const sha = (n: string): string => n.repeat(40);
 function association(
@@ -367,4 +367,28 @@ it('lists the configured sites when the last publication kept none and the setup
   });
   expect(result.sites.map((s) => [s.name, s.state])).toEqual([['Acme web', 'pending']]);
   expect(result.error).toBe('Repository revision is unavailable or GitHub read reserve reached');
+});
+
+// A site's role (live or sandbox) comes from the settings and stays with its row, read or failed.
+it('keeps each configured site role on its row, including after a failed read', async () => {
+  const result = await refreshVersions({
+    repo: 'Acme/app',
+    sites: [
+      { ...site, name: 'Acme web', origin: 'https://web.acme.example', role: 'live' },
+      { ...site, name: 'Acme sandbox', origin: 'https://sandbox.acme.example', role: 'sandbox' },
+    ],
+    run: async () => {
+      throw new Error('gh: network unavailable');
+    },
+    request: async () => new Response('{}'),
+    now: new Date('2026-10-14T01:00:00Z'),
+  });
+  expect(result.sites.map((s) => [s.name, s.role])).toEqual([
+    ['Acme web', 'live'],
+    ['Acme sandbox', 'sandbox'],
+  ]);
+  expect(currentVersions(result)?.sites.map((s) => s.role)).toEqual(['live', 'sandbox']);
+  const failed = failedVersions('Acme/app', result, new Date('2026-10-14T02:00:00Z'), 'broken');
+  expect(failed.sites.map((s) => s.role)).toEqual(['live', 'sandbox']);
+  expect(() => VersionSitesSchema.parse([{ ...site, role: 'staging' }])).toThrow();
 });

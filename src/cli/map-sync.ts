@@ -11,7 +11,7 @@ import type { IncomingMessage } from 'node:http';
 import { join } from 'node:path';
 import { SNAPSHOT_SCHEMA, AGENTS_SCHEMA } from '../core/contract.ts';
 import type { SyncResult } from '../core/sync.ts';
-import { currentVersions } from '../core/versions.ts';
+import { currentVersions, siteVersionFindings } from '../core/versions.ts';
 
 export type SyncSettings = {
   app: string;
@@ -159,17 +159,17 @@ export function syncEvidence(
     (!intentionallyPending && (herdr['ok'] !== true || herdr['error']))
   )
     reasons.push('Lane read is incomplete');
-  if (
-    versionsRequired &&
-    (!v ||
-      !writtenSince(v.checkedAt, githubStart) ||
-      v.error ||
-      v.sites.length === 0 ||
-      v.sites.some((site) => site.state !== 'current'))
-  )
-    // #206: a site version fault is its own warning; it no longer makes the whole Sync incomplete.
-    warnings.push('Site version read is incomplete');
-  const warned = warnings.length ? { warnings } : {};
+  const notes: string[] = [];
+  if (versionsRequired) {
+    // #206: site versions are warnings or notes; they never make the whole Sync incomplete.
+    const found = siteVersionFindings(v, githubStart);
+    warnings.push(...found.warnings);
+    notes.push(...found.notes);
+  }
+  const warned = {
+    ...(warnings.length ? { warnings } : {}),
+    ...(notes.length ? { notes } : {}),
+  };
   return reasons.length
     ? { status: 'incomplete', reasons, versionsRequired, ...warned }
     : {

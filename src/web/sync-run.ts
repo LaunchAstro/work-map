@@ -40,7 +40,8 @@ function versionsCurrent(
     return false;
   return (
     !error &&
-    sites.every((site) => site.state === 'current') &&
+    // A sandbox on another build is only a note.
+    sites.every((site) => site.state === 'current' || site.role === 'sandbox') &&
     !(sites.length > 0 && Date.parse(checkedAt) < Date.parse(result.snapshotAt) - 60_000)
   );
 }
@@ -137,10 +138,13 @@ export async function runSync(input: {
       Date.parse(agentsRead.value.generatedAt) < Date.parse(result.agentsAt)
     )
       throw new Error('Updated data is still pending');
-    const versionWarning =
-      serverWarnings.length || !versionsCurrent(result, versionRead[0])
+    // Say which site differs and why; a sandbox difference is a plain note.
+    const versionWarning = serverWarnings.length
+      ? serverWarnings.map((warning) => ` · ${warning} (warning)`).join('')
+      : !versionsCurrent(result, versionRead[0])
         ? ' · site versions pending (warning)'
         : '';
+    const versionNote = (result.notes ?? []).map((note) => ` · note: ${note}`).join('');
     const gaps = snapshotRead.value.mapGaps;
     const readWarning =
       gaps && !gaps.complete
@@ -152,12 +156,12 @@ export async function runSync(input: {
       const outcome = ticketSyncOutcome(snapshotRead.value, null, syncRequestedAt, now());
       return {
         state: outcome.status === 'complete' && !readWarning ? 'complete' : 'incomplete',
-        message: `${outcome.message}${readWarning}${versionWarning} · Seat Gauge checked separately`,
+        message: `${outcome.message}${readWarning}${versionWarning}${versionNote} · Seat Gauge checked separately`,
       };
     }
     return {
       state: readWarning ? 'incomplete' : 'complete',
-      message: `GitHub up to date${readWarning}${versionWarning} · Seat Gauge checked separately`,
+      message: `GitHub up to date${readWarning}${versionWarning}${versionNote} · Seat Gauge checked separately`,
     };
   } catch (error) {
     return { state: 'failed', message: error instanceof Error ? error.message : 'Sync failed' };
