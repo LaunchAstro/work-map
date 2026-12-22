@@ -310,7 +310,7 @@ function publish(cache: GithubCache, work: WorkCache, readCards: boolean): void 
     }
     writeAtomic('snapshot.json', snapshot);
   } catch (error) {
-    for (const name of written.reverse()) {
+    for (const name of written.toReversed()) {
       const path = join(data, name);
       const bytes = previous.get(name);
       if (!bytes) rmSync(path, { force: true });

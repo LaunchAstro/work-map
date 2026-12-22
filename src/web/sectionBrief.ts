@@ -27,6 +27,7 @@ export type SectionBrief = {
   readonly section: string;
   readonly source: readonly string[];
   readonly groups: readonly BriefGroup[];
+  readonly verifiedAt?: string | undefined;
 };
 
 const references = (links: readonly (BriefLink & { readonly key: string })[]): BriefRow[] =>
@@ -93,7 +94,7 @@ export function buildSectionBrief(
   snapshot: Snapshot,
   node: NodeView,
   failed = false,
-  now = Date.now(),
+  now: number = Date.now(),
 ): SectionBrief {
   const progress = currentSpecProgress(snapshot.work?.specProgress, now, failed);
   const ticketProgress = snapshot.ticketProgress;

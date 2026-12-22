@@ -225,8 +225,9 @@ export function outcomeBriefs(
         for (const c of f.changes) {
           const url = 'https://github.com/' + c.key.replace('#', '/pull/');
           refs.push({ title: 'Change ' + c.key, url });
-          const receipt = receipts.find((pr) => pr.key === c.key && pr.url === url && pr.receiptUrl)
-            ?.receiptUrl;
+          const receipt = receipts.find(
+            (pr) => pr.key === c.key && pr.url === url && pr.receiptUrl,
+          )?.receiptUrl;
           if (
             receipt?.startsWith(url + '#') &&
             /^#issuecomment-[1-9]\d*$/.test(receipt.slice(url.length))

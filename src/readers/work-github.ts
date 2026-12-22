@@ -920,10 +920,12 @@ export async function refreshWork(input: {
         at: now.toISOString(),
         scope: changes ? 'changed' : 'all',
         reread: changes
-          ? [...new Set([
-              ...changes.keys(),
-              ...(input.verifyTransfers ? [project.roadmapRepo, project.productRepo] : []),
-            ])]
+          ? [
+              ...new Set([
+                ...changes.keys(),
+                ...(input.verifyTransfers ? [project.roadmapRepo, project.productRepo] : []),
+              ]),
+            ]
           : [...project.repos],
       },
     };

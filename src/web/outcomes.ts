@@ -131,7 +131,19 @@ export function reports(
   return { id: 'reports', title, rows, expanded: true };
 }
 
-export function outcome(s: Snapshot, section: string, now: number, failed: boolean) {
+export type Outcome = {
+  readonly groups: BriefGroup[];
+  readonly lines: string[];
+  readonly bugs: string;
+  readonly source: string[];
+};
+
+export function outcome(
+  s: Snapshot,
+  section: string,
+  now: number,
+  failed: boolean,
+): Outcome | undefined {
   if (!hasOutcomes(s)) return;
   const brief = readBrief(s, section);
   const source = brief?.source ?? [];

@@ -140,7 +140,7 @@ it('lets outcome evidence replace feature meters when a project opts into both',
   assert.doesNotMatch(both.querySelector('.node')?.getAttribute('aria-label') ?? '', /Features /);
 });
 it('withholds live credit for stale, ambiguous, unsupported or missing evidence', () => {
-  for (const outcomeBriefs of [
+  for (const briefs of [
     [],
     null,
     [brief, brief],
@@ -148,7 +148,7 @@ it('withholds live credit for stale, ambiguous, unsupported or missing evidence'
     [{ ...brief, source: [revision, '2026-04-20T01:00:00Z'] }],
     [{ ...brief, groups: [{ ...group('live', 'Save'), rows: [null] }] }],
   ]) {
-    assert.match(card({ outcomeBriefs }).textContent, /Live unknown/);
+    assert.match(card({ outcomeBriefs: briefs }).textContent, /Live unknown/);
   }
   assert.match(card({ outcomeBriefs: [brief] }, now + 600001).textContent, /Live unknown/);
   const pending = { ...snapshot.ticketProgress, pendingSections: ['a'] };
@@ -196,51 +196,90 @@ it('keeps safe evidence and holds, including in Copy, without trusting links or 
 it('uses the verified census for a dated action and keeps declared prerequisites in Copy', () => {
   const roadmap = 'example/plan';
   const blocker = {
-    key: roadmap + '#1', url: 'https://github.com/example/plan/issues/1',
-    title: 'Dependency', state: 'OPEN', body: '', parent: null, labels: [],
-    contextComplete: true, blockedBy: [],
+    key: roadmap + '#1',
+    url: 'https://github.com/example/plan/issues/1',
+    title: 'Dependency',
+    state: 'OPEN',
+    body: '',
+    parent: null,
+    labels: [],
+    contextComplete: true,
+    blockedBy: [],
   };
   const focus = {
-    ...blocker, key: repo + '#2', nodeId: 'owner', url: issue + '2',
-    updatedAt: at, blockedBy: [blocker],
+    ...blocker,
+    key: repo + '#2',
+    nodeId: 'owner',
+    url: issue + '2',
+    updatedAt: at,
+    blockedBy: [blocker],
   };
   const work = {
-    at, complete: true, error: null, byNode: {}, review: reviewView([], true),
-    unplacedPrs: [], wires: [],
+    at,
+    complete: true,
+    error: null,
+    byNode: {},
+    review: reviewView([], true),
+    unplacedPrs: [],
+    wires: [],
   };
   const totals = ticketCounts(
-    [{ ...focus, mapping: 'manual', stateReason: null, section: 'a' }], true,
+    [{ ...focus, mapping: 'manual', stateReason: null, section: 'a' }],
+    true,
   );
   const ticketProgress = { ...snapshot.ticketProgress, totals, byNode: { a: totals } };
   const briefs = outcomeBriefs(
     {
-      project: 'demo', product: repo, roadmap, revision, at: '2026-04-19T00:00:00Z',
+      project: 'demo',
+      product: repo,
+      roadmap,
+      revision,
+      at: '2026-04-19T00:00:00Z',
       transfers: [],
       sections: {
         a: {
-          key: focus.key, id: focus.nodeId, updated: at, action: 'Check dependency',
-          details: [], feature: 'Save', evidence: 'Handler only', remaining: 'Screen',
-          checks: ['Failed input check'], blockers: [blocker.key], changes: [], files: [],
+          key: focus.key,
+          id: focus.nodeId,
+          updated: at,
+          action: 'Check dependency',
+          details: [],
+          feature: 'Save',
+          evidence: 'Handler only',
+          remaining: 'Screen',
+          checks: ['Failed input check'],
+          blockers: [blocker.key],
+          changes: [],
+          files: [],
         },
       },
     },
     { historical: new Set(), unresolved: [] },
     [n],
     {
-      version: 2, project: 'demo', at, complete: true, error: null, prs: [],
+      version: 2,
+      project: 'demo',
+      at,
+      complete: true,
+      error: null,
+      prs: [],
       issues: { [focus.key]: focus, [blocker.key]: blocker },
     },
-    work, ticketProgress, false,
+    work,
+    ticketProgress,
+    false,
   );
   const s = {
-    ...snapshot, work, ticketProgress, outcomeBriefs: briefs, issueRepositories: [repo, roadmap],
+    ...snapshot,
+    work,
+    ticketProgress,
+    outcomeBriefs: briefs,
+    issueRepositories: [repo, roadmap],
   };
   const host = card(s);
   assert.match(host.textContent, /Next · Check dependency/);
   assert.match(host.textContent, /Live unknown/);
-  const copy = (repos: string[]) => sectionBriefMarkdown(
-    buildSectionBrief({ ...s, issueRepositories: repos }, n, false, now),
-  );
+  const copy = (repos: string[]) =>
+    sectionBriefMarkdown(buildSectionBrief({ ...s, issueRepositories: repos }, n, false, now));
   const text = copy([repo, roadmap]);
   assert(text.includes(blocker.url));
   assert(!copy([repo]).includes(blocker.url));
