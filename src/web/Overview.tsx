@@ -11,6 +11,7 @@ import { ticketProgressCurrent, type TicketProgress } from '../core/ticket-progr
 import { clockHours, mergeAxis, mergeHours, type MergeHour } from './activity.ts';
 import { Bar, tipHandlers, type Tip, type TipControls } from './Bar.tsx';
 import type { BarModel } from './bar-models.ts';
+import { hasOutcomes, reports } from './outcomes.ts';
 import { lastMergeAt, meters } from './meters.ts';
 import { githubMetricsCurrent, githubMetricsShown } from './github-freshness.ts';
 import { shortStamp, stoppedAgo } from './words.ts';
@@ -212,7 +213,22 @@ export function Overview({
         </button>
       </div>
       <div className="overview-panel">
-        {statsTab === 'scope' ? (
+        {statsTab === 'scope' && hasOutcomes(s) ? (
+          <div>
+            {s.totals.days > 0 && (
+              <div className="scope-caption">
+                Estimated build{' '}
+                <span className="scope-estimate">{Math.round(s.totals.estimate.pct)}% · </span>
+                {s.totals.days} planned days · {s.totals.estimate.at ?? s.sources.audit.asAt}
+              </div>
+            )}
+            <strong>{reports(s, null, now, snapFailed !== null).title}</strong>
+            <div className="scope-caption">
+              Issue census · {shortStamp(tickets?.at)}. Open a section for feature evidence,
+              blockers and checks. Ticket counts track work.
+            </div>
+          </div>
+        ) : statsTab === 'scope' ? (
           <div className="overall-meters">
             {s.ticketClassification ? (
               <>

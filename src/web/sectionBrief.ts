@@ -5,6 +5,7 @@ import type { NodeView, Snapshot } from '../core/contract.ts';
 import type { SectionWork } from '../core/work.ts';
 import { stamp } from '../core/time.ts';
 import { pct, ticketWords } from './words.ts';
+import { outcome } from './outcomes.ts';
 import { specDocumentState } from './stage.ts';
 
 export type BriefLink = { readonly title: string; readonly url: string };
@@ -92,8 +93,9 @@ export function buildSectionBrief(
   snapshot: Snapshot,
   node: NodeView,
   failed = false,
+  now = Date.now(),
 ): SectionBrief {
-  const progress = currentSpecProgress(snapshot.work?.specProgress, Date.now(), failed);
+  const progress = currentSpecProgress(snapshot.work?.specProgress, now, failed);
   const ticketProgress = snapshot.ticketProgress;
   const features = snapshot.ticketClassification
     ? featureSummary(snapshot, [node.id], Date.now(), failed)
@@ -105,6 +107,13 @@ export function buildSectionBrief(
   const closed = work?.review.prs.filter((pr) => !open.has(pr.key)) ?? [];
   // Snapshots written before placement warnings existed have none.
   const warnings = work?.warnings ?? [];
+  const evidence = outcome(snapshot, node.id, now, failed);
+  const weighted =
+    ticketCount?.tickets.some((t) => t.share) && ticketCount.weight && ticketCount.pct != null
+      ? [
+          `Estimated build · ${pct(ticketCount.pct)} of ${ticketCount.weight.toFixed(1)} weighted units. Completed tickets receive full credit. Open tickets use stored estimates.`,
+        ]
+      : [];
   const groups: BriefGroup[] = [
     ...(warnings.length
       ? [
@@ -318,6 +327,16 @@ export function buildSectionBrief(
     title: node.title,
     section: node.id,
     source: [
+      ...(evidence
+        ? [
+            ...evidence.source,
+            evidence.bugs,
+            ...weighted,
+            `Scope estimate · ${node.days ? pct(node.estimate.pct) + ' of ' + node.days + ' planned days, weighted by unit size' : 'unknown'} · ${node.estimate?.at ?? snapshot.sources.audit?.asAt ?? 'undated'}`,
+            `Review · ${work?.review.complete ? work.review.reviewedLines + '/' + work.review.totalLines + ' changed lines on tracked PRs with approval' : 'unknown'} · ${snapshot.work?.at || 'undated'}`,
+            'Ticket closure, estimates and review cannot verify live behaviour. Review counts additions and deletions on open and merged pull requests.',
+          ]
+        : []),
       `Section context: ${node.text}`,
       specClosureLabel(progress, node.id),
       `GitHub ticket states read ${progress?.at ? stamp(progress.at) : 'not recorded'}; ${progress?.reason ?? 'Explicit spec membership unavailable'}`,
@@ -344,7 +363,7 @@ export function buildSectionBrief(
         ? [
             ...(features === undefined && node.units.length
               ? [
-                  `Scope: live ${pct(work.shares.live)}, merged not live ${pct(work.shares.merged)}, built not merged ${pct(work.shares.built)}, planned ${pct(work.shares.planned)}`,
+                  `${evidence ? 'Historical estimate · ' : ''}Scope: live ${pct(work.shares.live)}, merged not live ${pct(work.shares.merged)}, built not merged ${pct(work.shares.built)}, planned ${pct(work.shares.planned)}`,
                 ]
               : []),
             ...(features !== undefined
@@ -357,7 +376,7 @@ export function buildSectionBrief(
           ]
         : ['Section work evidence not recorded']),
     ],
-    groups,
+    groups: evidence ? [...evidence.groups, ...groups.filter((g) => g.id !== 'next-up')] : groups,
   };
 }
 

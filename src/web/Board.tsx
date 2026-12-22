@@ -9,6 +9,7 @@ import { cardAgents, type SeatGaugeReport } from '../core/seat-gauge.ts';
 import type { TicketProgress } from '../core/ticket-progress.ts';
 import type { TipControls } from './Bar.tsx';
 import { lastMergeAt, meters } from './meters.ts';
+import { hasOutcomes, outcome } from './outcomes.ts';
 import { Box, Meters } from './Box.tsx';
 import { stageMeters } from './stage.ts';
 import type { View } from './words.ts';
@@ -83,7 +84,7 @@ export function Board({
                 {st.index} · {st.name}
               </b>
               <div className="stage-meters">
-                {s.ticketClassification ? (
+                {s.ticketClassification && !hasOutcomes(s) ? (
                   <FeatureMeters
                     counts={featureSummary(
                       s,
@@ -94,6 +95,7 @@ export function Board({
                   />
                 ) : (
                   <Meters
+                    hidden={hasOutcomes(s)}
                     id={`stage:${st.index}`}
                     {...meters({
                       tickets,
@@ -119,6 +121,7 @@ export function Board({
               <Box
                 key={n.id}
                 n={n}
+                evidence={outcome(s, n.id, now, snapFailed !== null)}
                 stage={st.index}
                 agents={cardAgents(seatGauge, n.id, now)}
                 open={open === n.id}

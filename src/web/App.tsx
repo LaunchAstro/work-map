@@ -29,6 +29,7 @@ import { SectionCallout } from './SectionCallout.tsx';
 import { readSavedView, rememberHomeMap, savedMapId, writeSavedView } from './saved-view.ts';
 import { mapPath } from './map-path.ts';
 import { Header } from './Header.tsx';
+import { hasOutcomes } from './outcomes.ts';
 import { Overview } from './Overview.tsx';
 import { Board } from './Board.tsx';
 import { useSync } from './Sync.tsx';
@@ -273,6 +274,10 @@ export function App(): ReactNode {
       .flatMap((wire) => [String(wire.from[0]), String(wire.to[0])]),
   );
   const { syncState, syncMap } = useSync(snap, agentsRead, versions, search, snap.current);
+  const failure =
+    s && hasOutcomes(s) && (syncState.state === 'failed' || syncState.state === 'incomplete')
+      ? syncState.state
+      : snap.failed;
   const openNode = open
     ? s?.stages.flatMap((st) => st.nodes).find((x) => x.id === open)
     : undefined;
@@ -292,7 +297,7 @@ export function App(): ReactNode {
         switchMap={switchMap}
         s={s}
         a={a}
-        snapFailed={snap.failed}
+        snapFailed={failure}
         versions={versions}
         tickets={tickets}
         seatGauge={seatGauge}
@@ -311,7 +316,7 @@ export function App(): ReactNode {
         <Overview
           s={s}
           tickets={tickets}
-          snapFailed={snap.failed}
+          snapFailed={failure}
           now={now}
           statsTab={statsTab}
           setStatsTab={setStatsTab}
@@ -349,7 +354,7 @@ export function App(): ReactNode {
             showTip={showTip}
             hideTip={hideTip}
             tickets={tickets}
-            snapFailed={snap.failed}
+            snapFailed={failure}
             now={now}
             seatGauge={seatGauge}
           />
@@ -363,13 +368,13 @@ export function App(): ReactNode {
             key={openNode.id}
             n={openNode}
             snapshot={s}
-            snapshotFailed={snap.failed !== null}
+            snapshotFailed={failure !== null}
             anchor={openAnchor}
             viewport={ref.current}
             view={view}
             close={() => close()}
             keyboard={inspection.pinned?.activation === 'keyboard'}
-            ticketFailed={snap.failed !== null}
+            ticketFailed={failure !== null}
             now={now}
           />
         ) : null}

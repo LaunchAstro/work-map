@@ -8,6 +8,7 @@ import { ticketProgressCurrent, type TicketProgress } from '../core/ticket-progr
 import type { SectionWork } from '../core/work.ts';
 import { Bar, type TipControls } from './Bar.tsx';
 import type { BarModel } from './bar-models.ts';
+import type { outcome } from './outcomes.ts';
 import { meters } from './meters.ts';
 import { cardTone } from './interactions.ts';
 import { AgentPills } from './SeatGauge.tsx';
@@ -16,6 +17,7 @@ import { scoredLine } from './words.ts';
 
 export function Meters(
   props: TipControls & {
+    readonly hidden?: boolean;
     readonly id: string;
     readonly progress: BarModel;
     readonly tickets: BarModel | null;
@@ -24,6 +26,7 @@ export function Meters(
     readonly progressTitle?: string | undefined;
   },
 ): ReactNode {
+  if (props.hidden) return null;
   return (
     <>
       <div className="progress-meter">
@@ -67,6 +70,7 @@ export function Box(
   props: TipControls & {
     readonly n: NodeView;
     readonly features?: FeatureSummary | undefined;
+    readonly evidence?: ReturnType<typeof outcome>;
     readonly stage: number;
     readonly agents: CardAgents;
     readonly open: boolean;
@@ -83,7 +87,7 @@ export function Box(
     readonly lastMerge?: number | null | undefined;
   },
 ): ReactNode {
-  const { n, work } = props;
+  const { n, work, evidence } = props;
   // A working Seat Gauge session placed on this card is building.
   const phases = new Set<PlanningStep>(
     props.agents.open.some((row) => row.source.status === 'working') ? ['build'] : [],
@@ -106,19 +110,21 @@ export function Box(
     <div
       className="node"
       data-progress={
-        props.features !== undefined
-          ? !props.features || props.features.unknown || !props.features.total
-            ? 'unknown'
-            : props.features.completed || work?.openPrs.length
-              ? 'started'
-              : 'unstarted'
-          : props.tickets
-            ? cardTone(work, ticketsCurrent ? (ticketCounts ?? null) : null)
-            : cardTone(work)
+        evidence
+          ? 'unknown'
+          : props.features !== undefined
+            ? !props.features || props.features.unknown || !props.features.total
+              ? 'unknown'
+              : props.features.completed || work?.openPrs.length
+                ? 'started'
+                : 'unstarted'
+            : props.tickets
+              ? cardTone(work, ticketsCurrent ? (ticketCounts ?? null) : null)
+              : cardTone(work)
       }
       data-related={props.related ? 'yes' : 'no'}
       data-inspected={props.inspected ? 'yes' : 'no'}
-      data-build={work?.state ?? 'planned'}
+      data-build={evidence ? undefined : (work?.state ?? 'planned')}
       data-open={props.open ? 'yes' : 'no'}
       id={`n-${n.id}`}
       style={{ gridColumn: props.stage, gridRow: n.row + 1 }}
@@ -126,9 +132,11 @@ export function Box(
       tabIndex={0}
       aria-expanded={props.open}
       aria-label={
-        props.features === undefined
-          ? `${n.title}, open details`
-          : `${n.title}, open details. Features ${featureWords(props.features)}. Open bugs ${bugWords(props.features)}`
+        evidence
+          ? [`${n.title}, open details`, n.text, ...evidence.lines, evidence.bugs].join(', ')
+          : props.features === undefined
+            ? `${n.title}, open details`
+            : `${n.title}, open details. Features ${featureWords(props.features)}. Open bugs ${bugWords(props.features)}`
       }
       onPointerEnter={props.enter}
       onPointerLeave={props.leave}
@@ -142,16 +150,28 @@ export function Box(
       }}
     >
       <h3>{n.title}</h3>
-      {scored ? (
+      {scored && !evidence ? (
         <div className="score-line" title={scored.title}>
           {scored.label}
         </div>
       ) : null}
+      {evidence && (
+        <div className="outcomes">
+          <div title={n.text}>{n.text}</div>
+          {evidence.lines.map((line) => (
+            <div key={line} title={line}>
+              {line}
+            </div>
+          ))}
+          <strong>{evidence.bugs}</strong>
+        </div>
+      )}
       <div className="node-meters">
-        {props.features !== undefined ? (
+        {props.features !== undefined && !evidence ? (
           <FeatureMeters counts={props.features} />
         ) : (
           <Meters
+            hidden={!!evidence}
             id={`section:${n.id}`}
             progress={shown.progress}
             tickets={shown.tickets}
@@ -178,7 +198,7 @@ export function Box(
             label={externalBlockers.length === 1 ? 'blocker' : 'blockers'}
             title="Open blockers outside this section; full details include within-section dependencies"
           />
-          {props.features === undefined && shown.bugs ? (
+          {!evidence && props.features === undefined && shown.bugs ? (
             <Count
               className="open-bugs"
               value={shown.bugs.open}

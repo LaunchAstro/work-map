@@ -92,3 +92,26 @@
   stroke-width: 1.5;
   stroke-dasharray: 4 3;
 }
+
+.outcomes {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.outcomes > div {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.outcomes > div:first-child {
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.app[data-percentages='hidden'] .scope-estimate,
+.outcomes + .node-meters {
+  display: none;
+}
+.outcomes strong {
+  display: block;
+  margin-top: 6px;
+}
