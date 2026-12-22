@@ -103,6 +103,26 @@ const PrSchema = z.object({
   files: FilesSchema.optional(),
 });
 const pageInfo = z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() });
+/**
+ * An issue's parent and blockers only. GitHub keeps an issue's updatedAt when a sub-issue or blocked-by link
+ * is added or removed, or when a blocker closes, so an updated-since read misses those edits.
+ */
+const RelationsSchema = z.object({
+  number: z.number(),
+  repository: repoNode,
+  parent: issueLink.nullable(),
+  blockedBy: z.object({ totalCount: z.number(), nodes: z.array(issueLink) }),
+});
+const RelationsAnswer = z.object({
+  data: z.object({
+    rateLimit: z.object({ remaining: z.number() }),
+    repository: z.object({
+      issues: z.object({ pageInfo, nodes: z.array(RelationsSchema) }),
+    }),
+  }),
+});
+/** One point a page of 100 (101 nodes: 100 issues and their blocker lists). */
+const RELATIONS_QUERY = `query($owner:String!,$name:String!,$cursor:String) { rateLimit { cost remaining } repository(owner:$owner,name:$name) { issues(first:100,after:$cursor,orderBy:{field:CREATED_AT,direction:ASC}) { pageInfo { hasNextPage endCursor } nodes { number repository { nameWithOwner } parent { number title url state repository { nameWithOwner } } blockedBy(first:100) { totalCount nodes { number title url state repository { nameWithOwner } } } } } } }`;
 const Answer = z.object({
   data: z.object({
     rateLimit: z.object({ remaining: z.number() }),
@@ -537,6 +557,7 @@ export async function refreshWork(input: {
       !changes || !!changes.get(repository)?.issues;
     const readsPrs = (repository: string, state: 'OPEN' | 'MERGED' | 'CLOSED'): boolean =>
       !changes || !!changes.get(repository)?.states.has(state);
+    const incrementalIssues: string[] = [];
     for (const repository of project.repos) {
       const [owner = '', name = ''] = repository.split('/');
       let cursor: string | null = null;
@@ -574,6 +595,7 @@ export async function refreshWork(input: {
       if (ticketCount && since === null)
         for (const key of Object.keys(issues))
           if (key.startsWith(`${repository}#`)) delete issues[key];
+      if (since !== null) incrementalIssues.push(repository);
       // #242: an incremental read of issues the probe saw no change in would find nothing; skip it.
       if (since !== null && !readsIssues(repository)) done = true;
       while (!done) {
@@ -620,6 +642,55 @@ export async function refreshWork(input: {
         fullAt:
           ticketCount && incrementalCensus ? new Date(fullAt).toISOString() : now.toISOString(),
       };
+    }
+    // A repository read only since its last mark gets its parent and blocker links again in full:
+    // their edits do not move updatedAt. About one point per 100 issues.
+    for (const repository of incrementalIssues) {
+      const [owner = '', name = ''] = repository.split('/');
+      let cursor: string | null = null;
+      for (;;) {
+        if (++pages > 300) throw new Error('GitHub collection page limit reached');
+        if (remaining < floor) throw new Error(`GitHub reserve reached (${remaining} left)`);
+        const args = [
+          'api',
+          'graphql',
+          '-f',
+          `query=${RELATIONS_QUERY}`,
+          '-f',
+          `owner=${owner}`,
+          '-f',
+          `name=${name}`,
+        ];
+        if (cursor) args.push('-f', `cursor=${cursor}`);
+        // oxlint-disable-next-line no-await-in-loop -- pagination needs the preceding cursor and remaining budget
+        const answer = RelationsAnswer.parse(JSON.parse(await run(args))).data;
+        remaining = answer.rateLimit.remaining;
+        const page = answer.repository.issues;
+        for (const r of page.nodes) {
+          const key = keyOf({ number: r.number, repository: r.repository } as z.infer<
+            typeof issueLink
+          >);
+          const cached = issues[key];
+          if (!cached) continue;
+          issues[key] = {
+            ...cached,
+            parent: r.parent ? keyOf(r.parent) : null,
+            blockedBy: r.blockedBy.nodes.map((d) => ({
+              key: keyOf(d),
+              title: d.title,
+              url: d.url,
+              state: d.state,
+            })),
+            contextComplete:
+              cached.contextComplete !== false &&
+              r.blockedBy.totalCount === r.blockedBy.nodes.length,
+          };
+        }
+        if (!page.pageInfo.hasNextPage) break;
+        if (!page.pageInfo.endCursor || page.pageInfo.endCursor === cursor)
+          throw new Error('GitHub issue pagination did not advance');
+        cursor = page.pageInfo.endCursor;
+      }
     }
     // An opted-in read commits the census and PR evidence together.
     censusFinished = !input.verifyTransfers;

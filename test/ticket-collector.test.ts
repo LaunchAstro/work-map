@@ -130,7 +130,11 @@ it('reads one issue page per repository on a second unchanged sync and retains t
     return args.includes('name=other') ? raw.replaceAll('Example/app', 'Example/other') : raw;
   };
   const first = await refreshWork({ project: multi, cache: emptyWorkCache(project.id), run, now });
-  expect(source.calls.filter((c) => c.includes('issues(first'))).toHaveLength(4);
+  expect(
+    source.calls.filter((c) =>
+      c.includes('issues(first:100,after:$cursor,orderBy:{field:UPDATED_AT'),
+    ),
+  ).toHaveLength(4);
   source.calls.length = 0;
   const second = await refreshWork({
     project: multi,
@@ -138,7 +142,13 @@ it('reads one issue page per repository on a second unchanged sync and retains t
     run,
     now: new Date(now.getTime() + 300_000),
   });
-  expect(source.calls.filter((c) => c.includes('issues(first'))).toHaveLength(2);
+  expect(
+    source.calls.filter((c) =>
+      c.includes('issues(first:100,after:$cursor,orderBy:{field:UPDATED_AT'),
+    ),
+  ).toHaveLength(2);
+  // Parent and blocker links are read again in full: their edits do not move updatedAt.
+  expect(source.calls.filter((c) => c.includes('field:CREATED_AT'))).toHaveLength(4);
   expect(second.issues).toEqual(first.issues);
   expect(second.issueCensus).toMatchObject({ complete: true, at: '2026-10-16T01:05:00.000Z' });
 });
@@ -198,7 +208,11 @@ it('reconciles deleted issues daily without postponing the full read on each inc
     run,
     now: new Date(now.getTime() + 86_400_000),
   });
-  expect(absent.calls.filter((c) => c.includes('issues(first'))).toHaveLength(2);
+  expect(
+    absent.calls.filter((c) =>
+      c.includes('issues(first:100,after:$cursor,orderBy:{field:UPDATED_AT'),
+    ),
+  ).toHaveLength(2);
   expect(Object.keys(daily.issues)).toEqual(['Example/app#1']);
 });
 
@@ -220,10 +234,18 @@ it('fully reads a new repository while existing repositories keep their own incr
     },
   });
   expect(
-    source.calls.filter((c) => c.includes('issues(first') && c.includes('name=app')),
+    source.calls.filter(
+      (c) =>
+        c.includes('issues(first:100,after:$cursor,orderBy:{field:UPDATED_AT') &&
+        c.includes('name=app'),
+    ),
   ).toHaveLength(1);
   expect(
-    source.calls.filter((c) => c.includes('issues(first') && c.includes('name=new')),
+    source.calls.filter(
+      (c) =>
+        c.includes('issues(first:100,after:$cursor,orderBy:{field:UPDATED_AT') &&
+        c.includes('name=new'),
+    ),
   ).toHaveLength(2);
   expect(Object.keys(result.issues)).toHaveLength(4);
 });
@@ -271,7 +293,11 @@ it('keeps completed census watermarks when a later PR read fails', async () => {
   });
   expect(first.complete).toBe(false);
   expect(first.issueCensus?.complete).toBe(true);
-  expect(source.calls.filter((c) => c.includes('issues(first'))).toHaveLength(1);
+  expect(
+    source.calls.filter((c) =>
+      c.includes('issues(first:100,after:$cursor,orderBy:{field:UPDATED_AT'),
+    ),
+  ).toHaveLength(1);
   expect(second.issues).toEqual(first.issues);
 });
 
@@ -304,7 +330,11 @@ it.each(['missing', 'invalid', 'future'])(
       run: source.run,
       now: new Date(now.getTime() + 300_000),
     });
-    expect(source.calls.filter((c) => c.includes('issues(first'))).toHaveLength(2);
+    expect(
+      source.calls.filter((c) =>
+        c.includes('issues(first:100,after:$cursor,orderBy:{field:UPDATED_AT'),
+      ),
+    ).toHaveLength(2);
   },
 );
 
@@ -327,7 +357,11 @@ it('keeps a complete issue census when later PR reads fail and leaves ordinary p
   const calls = reader();
   const incremental = await refreshWork({ project: ordinary, cache: initial, run: calls.run, now });
   expect(incremental.issues).toEqual(result.issues);
-  expect(calls.calls.filter((query) => query.includes('issues(first'))).toHaveLength(1);
+  expect(
+    calls.calls.filter((query) =>
+      query.includes('issues(first:100,after:$cursor,orderBy:{field:UPDATED_AT'),
+    ),
+  ).toHaveLength(1);
 });
 
 it('reads the parent an issue was absorbed into from the same census pages, with no extra calls (#189)', async () => {
@@ -351,7 +385,11 @@ it('reads the parent an issue was absorbed into from the same census pages, with
     return JSON.stringify(answer);
   };
   const result = await refreshWork({ project, cache: emptyWorkCache(project.id), run, now });
-  expect(source.calls.filter((c) => c.includes('issues(first'))).toHaveLength(2);
+  expect(
+    source.calls.filter((c) =>
+      c.includes('issues(first:100,after:$cursor,orderBy:{field:UPDATED_AT'),
+    ),
+  ).toHaveLength(2);
   expect(
     source.calls.every((c) => !c.includes('issues(first') || c.includes('comments(last:')),
   ).toBe(true);
@@ -388,7 +426,11 @@ it('reads the whole census again once when cached closed issues predate the pare
     run: source.run,
     now: new Date(now.getTime() + 300_000),
   });
-  expect(source.calls.filter((c) => c.includes('issues(first'))).toHaveLength(2);
+  expect(
+    source.calls.filter((c) =>
+      c.includes('issues(first:100,after:$cursor,orderBy:{field:UPDATED_AT'),
+    ),
+  ).toHaveLength(2);
 });
 
 it('a card whose labels GitHub cut short is read as unsettled, and the census stays complete (#157)', async () => {

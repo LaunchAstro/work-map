@@ -170,6 +170,8 @@ it('a new merge (the post-merge kick) reads only the merge panel; the cards wait
     'rate_limit',
     'probe',
     'cards:other',
+    // The relationship sweep: parent and blocker links, whose edits do not move updatedAt.
+    'cards:other',
     'cards:MERGED',
     'cards:OPEN',
     'cards:CLOSED',
@@ -182,6 +184,13 @@ it('the manual Sync still refreshes the cards, reading only what changed', () =>
   const sync = collect('--sync');
   expect(sync.log).toMatchObject({ scope: 'sync', cardsRead: true });
   // The merges of the last ten minutes fall inside the probe's overlap, so only merged PRs are read again.
-  expect(sync.calls).toEqual(['rate_limit', 'merges', 'rate_limit', 'probe', 'cards:MERGED']);
+  expect(sync.calls).toEqual([
+    'rate_limit',
+    'merges',
+    'rate_limit',
+    'probe',
+    'cards:other',
+    'cards:MERGED',
+  ]);
   expect(Date.parse(workAt())).toBeGreaterThan(Date.parse(before));
 });
