@@ -48,6 +48,16 @@ import type { Inference } from '../core/infer.ts';
 import { issueBox, type IssueInfo, type IssuePlacement } from '../core/issues.ts';
 import { idMatcher } from '../core/refs.ts';
 import type { SectionMapFile } from '../core/sections.ts';
+import {
+  readConnectionsCache,
+  readRepoMapCache,
+  refreshConnections,
+  refreshRepoMap,
+  sectionMapNow,
+  writeRepoStatus,
+  REPO_MAP_COPY,
+  type ConnectionsCache,
+} from '../readers/repo-map.ts';
 import type { Snapshot } from '../core/contract.ts';
 import {
   currentCache,
@@ -117,6 +127,23 @@ const bindings =
     : readBindings(readJson<unknown>(join(data, 'outcome-briefs.json'), null), project);
 const mappingPath = resolve(repoRoot, project.files.mapping);
 const sectionPath = resolve(repoRoot, project.files.sections);
+/**
+ * code-factory#39: the section map in use: the product repository's own file as last read on Sync,
+ * with the settings' map issues; the settings map until a repository copy has been read.
+ */
+const currentSectionMap = (): SectionMapFile | null =>
+  sectionMapNow(
+    readJson<SectionMapFile | null>(sectionPath, null),
+    readRepoMapCache(readJson<unknown>(join(data, 'repo-map.json'), null)),
+    project.productRepo,
+  );
+/** code-factory#45: the product repository's connections, when a good copy was read. */
+const sectionConnectionsOf = (
+  cache: ConnectionsCache | null,
+): { sectionConnections?: Readonly<Record<string, readonly string[]>> } =>
+  cache?.repo === project.productRepo && cache.sections
+    ? { sectionConnections: cache.sections }
+    : {};
 /** The sections that own at least one path glob; nothing without a section map. */
 const ownedSectionsOf = (map: SectionMapFile | null): { ownedSections?: string[] } =>
   map
@@ -185,7 +212,7 @@ function prepareSnapshot(
     sourceFindings: readSourceFindings(data),
     openState: cache.openState ?? null,
   });
-  const sectionMap = readJson<SectionMapFile | null>(sectionPath, null);
+  const sectionMap = currentSectionMap();
   const maps = sectionMap?.maps ?? {};
   const nodes = snap.stages.flatMap((stage) => stage.nodes);
   const owner = new Map(nodes.flatMap((n) => n.units.map((u) => [u.id, n.id] as const)));
@@ -328,6 +355,9 @@ function prepareSnapshot(
         : {}),
       generatedAt: new Date().toISOString(),
       mapGaps,
+      ...sectionConnectionsOf(
+        readConnectionsCache(readJson<unknown>(join(data, 'repo-connections.json'), null)),
+      ),
       title: project.title,
       loadingBay: buildLoadingBay(workCache, project.ledgerPrReadyLabel ?? null),
       ...(project.progress ? { progressBasis: project.progress.basis } : {}),
@@ -370,7 +400,20 @@ function publish(cache: GithubCache, work: WorkCache, readCards: boolean): void 
     }
     throw error;
   }
-  if (explicitSync) rmSync(syncMarker, { force: true });
+  if (explicitSync) {
+    rmSync(syncMarker, { force: true });
+    if (snapshot.ticketProgress?.complete !== false)
+      console.log(
+        writeRepoStatus({
+          tool: process.env['WORK_MAP_REPO_MAP_TOOL'],
+          data,
+          hasCopy: existsSync(join(data, REPO_MAP_COPY)),
+          run: (args) => {
+            execFileSync(process.execPath, [...args], { stdio: 'ignore', timeout: 30_000 });
+          },
+        }),
+      );
+  }
 }
 
 type GhRun = (args: readonly string[], timeout?: number, maxBuffer?: number) => Promise<string>;
@@ -403,7 +446,32 @@ async function refreshExtras(work: WorkCache, tagged: (reader: string) => GhRun)
   let previousGapReport: unknown = null;
   try {
     previousGapReport = readJson<unknown>(join(data, 'map-gaps.json'), null);
-    const map = readJson<SectionMapFile | null>(sectionPath, null);
+    try {
+      writeAtomic(
+        'repo-map.json',
+        await refreshRepoMap({
+          repo: project.productRepo,
+          run: (args) => tagged('repoMap')(args, 15_000, 8 * 1024 * 1024),
+          previous: readRepoMapCache(readJson<unknown>(join(data, 'repo-map.json'), null)),
+          now: new Date(),
+          accepted: (text) => writeAtomic(REPO_MAP_COPY, JSON.parse(text)),
+        }),
+      );
+    } catch {}
+    try {
+      writeAtomic(
+        'repo-connections.json',
+        await refreshConnections({
+          repo: project.productRepo,
+          run: (args) => tagged('repoMap')(args, 15_000, 8 * 1024 * 1024),
+          previous: readConnectionsCache(
+            readJson<unknown>(join(data, 'repo-connections.json'), null),
+          ),
+          now: new Date(),
+        }),
+      );
+    } catch {}
+    const map = currentSectionMap();
     if (map?.repo === project.productRepo) {
       syncProgress('map-gaps');
       const gaps = await refreshMapGaps({
@@ -625,7 +693,7 @@ function agents(): void {
     prBox: prBoxes(lastSnapshot as Snapshot | null, owner),
     issueBox: issueBoxes(
       ((workFile === undefined ? emptyWorkCache(project.id) : workFile) as WorkCache).issues,
-      readJson<SectionMapFile | null>(sectionPath, null)?.maps ?? {},
+      currentSectionMap()?.maps ?? {},
       files.plan,
       owner,
       boxes,
