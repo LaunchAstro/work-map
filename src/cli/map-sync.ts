@@ -219,6 +219,7 @@ async function withAfterSync(
   if (result.status !== 'complete') return result;
   const { steps, invalid } = readAfterSync(data);
   const warnings = [...(result.warnings ?? [])];
+  const notes = [...(result.notes ?? [])];
   if (invalid) warnings.push('after-sync.json is not valid; no step ran after Sync');
   // One step at a time, in the file's order.
   const failed = await steps.reduce<Promise<string[]>>(async (earlier, step) => {
@@ -228,11 +229,19 @@ async function withAfterSync(
       ok: false,
       reason: error instanceof Error ? error.message.slice(0, 180) : 'did not run',
     }));
-    return done.ok ? list : [...list, `${step.name} failed: ${done.reason}`];
+    if (done.ok) {
+      if (done.summary) notes.push(`${step.name}: ${done.summary}`);
+      return list;
+    }
+    return [...list, `${step.name} failed: ${done.reason}`];
   }, Promise.resolve([]));
   warnings.push(...failed);
   if (steps.length) afterProgress(data, 'done');
-  return warnings.length ? { ...result, warnings } : result;
+  return {
+    ...result,
+    ...(warnings.length ? { warnings } : {}),
+    ...(notes.length ? { notes } : {}),
+  };
 }
 export function createMapSync(
   settings: SyncSettings,

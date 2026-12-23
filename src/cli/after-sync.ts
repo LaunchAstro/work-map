@@ -11,7 +11,8 @@ import { join } from 'node:path';
 import { z } from 'zod';
 
 export type AfterSyncStep = { name: string; command: string[]; timeoutMs?: number | undefined };
-export type AfterSyncResult = { ok: true } | { ok: false; reason: string };
+/** `summary` is a passing command's last output line, such as the sweep's count. */
+export type AfterSyncResult = { ok: true; summary?: string } | { ok: false; reason: string };
 const StepSchema = z.object({
   name: z.string().min(1).max(60),
   command: z.array(z.string().min(1)).min(1),
@@ -37,19 +38,30 @@ export function readAfterSync(data: string): { steps: AfterSyncStep[]; invalid?:
   }
 }
 
-/** Runs one step in the data folder. Never throws; a failure carries the command's last error line. */
+/**
+ * Runs one step in the data folder. Never throws. A failure carries the command's last error line, else its last
+ * output line; a pass keeps its last output line as the summary.
+ */
+/** The last non-blank line of a command's output, at most 180 characters. */
+const lastLine = (text: string): string =>
+  (text.trim().split('\n').pop() ?? '').trim().slice(0, 180);
+
 export function runAfterSync(step: AfterSyncStep, data: string): Promise<AfterSyncResult> {
   return new Promise((resolve) => {
     const [command = '', ...args] = step.command;
     let err = '';
+    let out = '';
     let expired = false;
     const child = spawn(command, args, {
       cwd: data,
       detached: true,
-      stdio: ['ignore', 'ignore', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
     child.stderr.on('data', (chunk: Buffer) => {
       err = (err + chunk.toString('utf8')).slice(-4_000);
+    });
+    child.stdout.on('data', (chunk: Buffer) => {
+      out = (out + chunk.toString('utf8')).slice(-4_000);
     });
     const timer = setTimeout(() => {
       expired = true;
@@ -64,11 +76,14 @@ export function runAfterSync(step: AfterSyncStep, data: string): Promise<AfterSy
     child.once('close', (code) => {
       clearTimeout(timer);
       if (expired) resolve({ ok: false, reason: 'timed out' });
-      else if (code === 0) resolve({ ok: true });
-      else {
-        const last = err.trim().split('\n').pop()?.trim();
-        resolve({ ok: false, reason: (last || `exit ${code ?? 'signal'}`).slice(0, 180) });
-      }
+      else if (code === 0) {
+        const summary = lastLine(out);
+        resolve(summary ? { ok: true, summary } : { ok: true });
+      } else
+        resolve({
+          ok: false,
+          reason: lastLine(err) || lastLine(out) || `exit ${code ?? 'signal'}`,
+        });
     });
   });
 }

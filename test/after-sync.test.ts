@@ -76,6 +76,18 @@ describe('the step after a complete Sync', () => {
     expect(result.status).toBe('complete');
     expect(result.warnings).toEqual(['Ticket labels failed: HTTP 502']);
   });
+  it("notes the step's summary line after a complete Sync", async () => {
+    const data = folder({ steps: [step] });
+    const sync = createMapSync(settings(data), collector(data, []), async () => ({
+      ok: true,
+      summary: 'SWEEP Demo/repo open=4 complete=3 labelled=1 missing=0',
+    }));
+    const result = await sync.run();
+    expect(result.status).toBe('complete');
+    expect(result.notes).toEqual([
+      'Ticket labels: SWEEP Demo/repo open=4 complete=3 labelled=1 missing=0',
+    ]);
+  });
   it('does not run after an incomplete Sync', async () => {
     const data = folder({ steps: [step] });
     const ran: string[] = [];
@@ -152,6 +164,22 @@ describe('runAfterSync', () => {
         folder(),
       ),
     ).toEqual({ ok: false, reason: 'HTTP 502 on page 3' });
+  });
+  it('gives the last output line when a failing command prints no error', async () => {
+    expect(
+      await runAfterSync(
+        node('console.log("FAILED Demo/repo#4 labels not shown after the write"); process.exit(2)'),
+        folder(),
+      ),
+    ).toEqual({ ok: false, reason: 'FAILED Demo/repo#4 labels not shown after the write' });
+  });
+  it("keeps a passing command's last output line as its summary", async () => {
+    expect(
+      await runAfterSync(node('console.log("MISSING a\\nSWEEP Demo/repo open=2")'), folder()),
+    ).toEqual({
+      ok: true,
+      summary: 'SWEEP Demo/repo open=2',
+    });
   });
   it('gives the exit code when the command prints nothing', async () => {
     expect(await runAfterSync(node('process.exit(3)'), folder())).toEqual({
