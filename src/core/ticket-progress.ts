@@ -407,13 +407,13 @@ export function buildTicketProgress(input: {
   const areaOf = (labels: readonly string[]): { section: string; label: string } | null => {
     const prefix = settings.areaLabel;
     if (!prefix) return null;
-    const named = labels.flatMap((label) => {
+    const hits = labels.flatMap((label) => {
       const section = label.startsWith(prefix) ? label.slice(prefix.length).trim() : '';
       return section && (sections.has(section) || section === 'outside')
         ? [{ section, label }]
         : [];
     });
-    return named.length && new Set(named.map((n) => n.section)).size === 1 ? named[0]! : null;
+    return hits.length && new Set(hits.map((n) => n.section)).size === 1 ? hits[0]! : null;
   };
   const resolve = (
     key: string,

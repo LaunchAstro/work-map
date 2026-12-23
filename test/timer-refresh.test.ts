@@ -27,7 +27,8 @@ const say = (label, value) => { appendFileSync(${JSON.stringify(calls)}, label +
 const page = { hasNextPage: false, endCursor: null };
 const pr = (p) => ({ number: p.number, title: 'PR ' + p.number, body: 'Why: x', url: 'https://github.com/Demo/product/pull/' + p.number, mergedAt: p.at, updatedAt: p.at, headRefName: 'b-' + p.number, labels: { totalCount: 0, nodes: [] } });
 const workPr = (p) => ({ ...pr(p), createdAt: p.at, headRepository: { nameWithOwner: 'Demo/product' }, latestOpinionatedReviews: { totalCount: 0, nodes: [] }, comments: { totalCount: 0, nodes: [] }, closingIssuesReferences: { totalCount: 0, nodes: [] }, timelineItems: { totalCount: 0, pageInfo: { hasNextPage: false }, nodes: [] }, files: { totalCount: 1, nodes: [{ path: 'src/a.ts' }] } });
-if (args[1] === 'rate_limit') say('rate_limit', { resources: { core: { remaining: 5000 }, graphql: { remaining: 5000 } } });
+if (/^repos\\/.+\\/contents\\//.test(args[1] ?? '')) { appendFileSync(${JSON.stringify(calls)}, 'file:' + args[1].replace(/.*\\/contents\\//, '') + '\\n'); process.stderr.write('gh: Not Found (HTTP 404)'); process.exit(1); }
+else if (args[1] === 'rate_limit') say('rate_limit', { resources: { core: { remaining: 5000 }, graphql: { remaining: 5000 } } });
 else {
   const q = args.find((a) => a.startsWith('query=')) ?? '';
   const rateLimit = { cost: 1, remaining: 4990 };
@@ -180,6 +181,9 @@ it('a new merge (the post-merge kick) reads only the merge panel; the cards wait
     'cards:MERGED',
     'cards:OPEN',
     'cards:CLOSED',
+    // code-factory#39 and #45: the repository's own section map and connections file.
+    'file:docs/map/sections.json',
+    'file:docs/map/connections.md',
   ]);
   expect(sync.log).toMatchObject({ scope: 'sync', cardsRead: true, cardsReread: ['Demo/product'] });
 });
@@ -196,6 +200,8 @@ it('the manual Sync still refreshes the cards, reading only what changed', () =>
     'probe',
     'cards:other',
     'cards:MERGED',
+    'file:docs/map/sections.json',
+    'file:docs/map/connections.md',
   ]);
   expect(Date.parse(workAt())).toBeGreaterThan(Date.parse(before));
 });

@@ -28,6 +28,9 @@ const failing = (message: string) => async (): Promise<string> => {
   throw new Error(message);
 };
 const now = new Date('2026-12-23T03:00:00Z');
+const run = (): never => {
+  throw new Error('exit 2');
+};
 
 describe('the Sync reads section paths from the repository (code-factory#39)', () => {
   it('turns the repository file into the section map, keeping the settings map issues', async () => {
@@ -94,13 +97,13 @@ describe('the Sync reads section paths from the repository (code-factory#39)', (
       previous: null,
       now,
     });
-    for (const bad of ['{', JSON.stringify({ schema: 'repo-map/2', shared: [], sections: [] })]) {
-      const after = await refreshRepoMap({
-        repo: 'Example/app',
-        run: answering(bad),
-        previous: good,
-        now,
-      });
+    const bads = ['{', JSON.stringify({ schema: 'repo-map/2', shared: [], sections: [] })];
+    const results = await Promise.all(
+      bads.map((bad) =>
+        refreshRepoMap({ repo: 'Example/app', run: answering(bad), previous: good, now }),
+      ),
+    );
+    for (const after of results) {
       expect(after.note).toMatch(/refused/i);
       expect(sectionMapNow(settingsMap, after, 'Example/app')!.boxes).toEqual({
         design: ['src/**'],
@@ -174,9 +177,6 @@ describe('after a complete Sync the status file is written for the operator (cod
   });
 
   it('writes nothing, saying why, without the tool, without a map copy, or when the tool fails', () => {
-    const run = () => {
-      throw new Error('exit 2');
-    };
     expect(writeRepoStatus({ tool: undefined, data: '/d', hasCopy: true, run })).toMatch(/not set/);
     expect(writeRepoStatus({ tool: '/t', data: '/d', hasCopy: false, run })).toMatch(
       /no section map/,
