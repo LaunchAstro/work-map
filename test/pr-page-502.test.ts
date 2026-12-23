@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { emptyWorkCache, probeChanges, refreshWork } from '../src/readers/work-github.ts';
 import { emptyCache, refresh } from '../src/readers/github.ts';
 import { readShrinking, pager } from '../src/readers/page-retry.ts';
+import { refreshMapGaps } from '../src/readers/map-gaps.ts';
 import type { Project } from '../src/readers/project.ts';
 
 // RELAYKICK1332: GitHub answers 502 when a PR card page (files, comments, timeline) is too big. The read
@@ -436,5 +437,62 @@ describe('the merges read GitHub answers with 502', () => {
       { offset: 50, n: 25, ok: false },
       { offset: 50, n: 12, ok: true },
     ]);
+  });
+});
+
+describe('a map-gap batch GitHub answers with 502', () => {
+  it('reads the batch again in halves and completes the report', async () => {
+    const head = 'a'.repeat(40);
+    const base = 'b'.repeat(40);
+    const prs = Array.from({ length: 12 }, (_u, i) => ({
+      key: `Demo/product#${i + 1}`,
+      number: i + 1,
+      headRefOid: head,
+    }));
+    const batches: number[] = [];
+    const result = await refreshMapGaps({
+      map: { repo: 'Demo/product', shared: [], boxes: { task: ['src/**'] } },
+      prs,
+      inventoryComplete: true,
+      now: new Date(t0),
+      sleep: async () => {},
+      run: async (args) => {
+        if (args[1] === 'rate_limit')
+          return JSON.stringify({
+            resources: { core: { remaining: 5000 }, graphql: { remaining: 5000 } },
+          });
+        const query = args.find((a) => a.startsWith('query=')) ?? '';
+        const numbers = [...query.matchAll(/p(\d+): pullRequest/g)].map((m) => Number(m[1]));
+        batches.push(numbers.length);
+        if (numbers.length > 3) bad();
+        return JSON.stringify({
+          data: {
+            rateLimit: { remaining: 4999 },
+            repository: Object.fromEntries(
+              numbers.map((n) => [
+                `p${n}`,
+                {
+                  headRefOid: head,
+                  baseRefOid: base,
+                  ...(query.includes('files(')
+                    ? {
+                        files: {
+                          totalCount: 1,
+                          pageInfo: { hasNextPage: false, endCursor: null },
+                          nodes: [{ path: `src/${n}.ts` }],
+                        },
+                      }
+                    : {}),
+                },
+              ]),
+            ),
+          },
+        });
+      },
+    });
+    expect(result.report).toMatchObject({ complete: true, prsRead: 12 });
+    expect(batches[0]).toBe(12);
+    expect(Math.max(...batches.slice(1))).toBeLessThanOrEqual(12);
+    expect(batches.filter((b) => b <= 3).length).toBeGreaterThan(0);
   });
 });
