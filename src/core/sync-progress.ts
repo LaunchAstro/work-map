@@ -4,7 +4,8 @@
 // the Sync request is open, so a first full read (several minutes) says what it is doing.
 import { z } from 'zod';
 
-export type SyncStep = 'cards' | 'map-gaps' | 'versions' | 'publishing' | 'done' | 'failed';
+export type SyncStep =
+  'cards' | 'map-gaps' | 'versions' | 'publishing' | 'after' | 'done' | 'failed';
 export interface SyncProgress {
   readonly schema: 'work-map-sync-progress/1';
   readonly startedAt: string;
@@ -13,15 +14,18 @@ export interface SyncProgress {
   /** Pages read for the cards, PRs read for map gaps; 0 otherwise. */
   readonly done: number;
   readonly total: number | null;
+  /** The name of the step after Sync that is running (after-sync.ts), for the 'after' step. */
+  readonly label?: string | undefined;
 }
 const time = z.string().refine((at) => Number.isFinite(Date.parse(at)));
 export const SyncProgressSchema: z.ZodType<SyncProgress> = z.object({
   schema: z.literal('work-map-sync-progress/1'),
   startedAt: time,
   at: time,
-  step: z.enum(['cards', 'map-gaps', 'versions', 'publishing', 'done', 'failed']),
+  step: z.enum(['cards', 'map-gaps', 'versions', 'publishing', 'after', 'done', 'failed']),
   done: z.number().int().nonnegative(),
   total: z.number().int().nonnegative().nullable(),
+  label: z.string().max(60).optional(),
 });
 
 const count = (n: number): string => n.toLocaleString('en-AU');
@@ -54,6 +58,8 @@ export function syncProgressMessage(
       return `Checking site versions · ${took}`;
     case 'publishing':
       return `Publishing the map · ${took}`;
+    case 'after':
+      return `${p.label ?? 'Finishing'} after Sync · ${took}`;
     default:
       return null;
   }
