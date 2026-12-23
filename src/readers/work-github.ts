@@ -1,4 +1,5 @@
 import { SpecMembershipSchema } from '../core/spec-progress.ts';
+import { pager, readShrinking, realSleep, type Pager } from './page-retry.ts';
 import { z } from 'zod';
 import type { OpenPr, WorkIssue } from '../core/work.ts';
 import type { Project } from './project.ts';
@@ -122,7 +123,8 @@ const RelationsAnswer = z.object({
   }),
 });
 /** One point a page of 100 (101 nodes: 100 issues and their blocker lists). */
-const RELATIONS_QUERY = `query($owner:String!,$name:String!,$cursor:String) { rateLimit { cost remaining } repository(owner:$owner,name:$name) { issues(first:100,after:$cursor,orderBy:{field:CREATED_AT,direction:ASC}) { pageInfo { hasNextPage endCursor } nodes { number repository { nameWithOwner } parent { number title url state repository { nameWithOwner } } blockedBy(first:100) { totalCount nodes { number title url state repository { nameWithOwner } } } } } } }`;
+const relationsQuery = (size: number): string =>
+  `query($owner:String!,$name:String!,$cursor:String) { rateLimit { cost remaining } repository(owner:$owner,name:$name) { issues(first:${size},after:$cursor,orderBy:{field:CREATED_AT,direction:ASC}) { pageInfo { hasNextPage endCursor } nodes { number repository { nameWithOwner } parent { number title url state repository { nameWithOwner } } blockedBy(first:100) { totalCount nodes { number title url state repository { nameWithOwner } } } } } } }`;
 const Answer = z.object({
   data: z.object({
     rateLimit: z.object({ remaining: z.number() }),
@@ -250,10 +252,7 @@ function workIssue(i: z.infer<typeof IssueSchema>): WorkIssue {
   };
 }
 const PR_PAGE = 25;
-const PR_PAGE_FLOOR = 3;
-const PR_RETRY_MS = 2_000;
-/** GitHub's answers when a page took too long to build. */
-const TOO_BIG = /HTTP 50[24]\b|timed out|timeout|something went wrong/i;
+const ISSUE_PAGE = 100;
 const PR_FIELDS = `number title body url createdAt headRefName headRepository { nameWithOwner } headRefOid additions deletions updatedAt labels(first:100) { totalCount nodes { name } } reviewDecision latestOpinionatedReviews(first:100,writersOnly:true) { totalCount nodes { state commit { oid } } } comments(last:100) { totalCount nodes { author { login } body createdAt updatedAt url } } closingIssuesReferences(first:100) { totalCount nodes { number title url state repository { nameWithOwner } } } timelineItems(first:100,itemTypes:[ADDED_TO_MERGE_QUEUE_EVENT,REMOVED_FROM_MERGE_QUEUE_EVENT,LABELED_EVENT,UNLABELED_EVENT,MERGED_EVENT,CLOSED_EVENT]) { totalCount pageInfo { hasNextPage } nodes { kind:__typename ... on AddedToMergeQueueEvent { id createdAt } ... on RemovedFromMergeQueueEvent { id createdAt reason } ... on LabeledEvent { id createdAt label { name } } ... on UnlabeledEvent { id createdAt label { name } } ... on MergedEvent { id createdAt } ... on ClosedEvent { id createdAt } } } files(first:100) { totalCount nodes { path } }`;
 function ledgerPr(
   p: z.infer<typeof PrSchema>,
@@ -405,6 +404,7 @@ export async function probeChanges(input: {
   run: (args: readonly string[]) => Promise<string>;
   remaining: number;
   floor: number;
+  sleep?: (ms: number) => Promise<void>;
 }): Promise<{ changes: Map<string, RepoChanges> | null; remaining: number; calls: number }> {
   const groups: string[][] = [];
   for (let i = 0; i < input.repos.length; i += PROBE_REPOS)
@@ -414,24 +414,30 @@ export async function probeChanges(input: {
   let { remaining } = input;
   let calls = 0;
   const since = new Date(input.since).toISOString().replace(/\.\d+Z$/, 'Z');
+  const probePager = pager(100);
   for (const group of groups) {
     let cursor: string | null = null;
     for (let page = 0; ; page++) {
       if (page >= PROBE_PAGES) return { changes: null, remaining, calls };
       if (remaining < input.floor) throw new Error(`GitHub reserve reached (${remaining} left)`);
-      const query = `query($q:String!,$cursor:String) { rateLimit { cost remaining } search(query:$q,type:ISSUE,first:100,after:$cursor) { issueCount pageInfo { hasNextPage endCursor } nodes { kind:__typename ... on Issue { updatedAt repository { nameWithOwner } } ... on PullRequest { state updatedAt repository { nameWithOwner } } } } }`;
-      const args = [
-        'api',
-        'graphql',
-        '-f',
-        `query=${query}`,
-        '-f',
-        `q=${group.map((r) => `repo:${r}`).join(' ')} updated:>=${since} sort:updated-desc`,
-      ];
-      if (cursor) args.push('-f', `cursor=${cursor}`);
       calls++;
       // oxlint-disable-next-line no-await-in-loop -- each page needs the cursor and the reserve the last one left
-      const answer = ProbeAnswer.parse(JSON.parse(await input.run(args))).data;
+      const text = await readShrinking({
+        pager: probePager,
+        what: 'the change probe',
+        args: (size) => [
+          'api',
+          'graphql',
+          '-f',
+          `query=query($q:String!,$cursor:String) { rateLimit { cost remaining } search(query:$q,type:ISSUE,first:${size},after:$cursor) { issueCount pageInfo { hasNextPage endCursor } nodes { kind:__typename ... on Issue { updatedAt repository { nameWithOwner } } ... on PullRequest { state updatedAt repository { nameWithOwner } } } } }`,
+          '-f',
+          `q=${group.map((r) => `repo:${r}`).join(' ')} updated:>=${since} sort:updated-desc`,
+          ...(cursor ? ['-f', `cursor=${cursor}`] : []),
+        ],
+        run: input.run,
+        sleep: input.sleep ?? realSleep,
+      });
+      const answer = ProbeAnswer.parse(JSON.parse(text)).data;
       remaining = answer.rateLimit.remaining;
       for (const node of answer.search.nodes) {
         const repo = node?.repository
@@ -526,11 +532,23 @@ export async function refreshWork(input: {
   let ledgerComplete = true;
   let censusFinished = false;
   let pages = 0;
-  /** Full pages not used because smaller PR pages were read instead. */
+  /** Full pages not used because smaller pages were read instead. */
   let smallPages = 0;
-  /** The PR card page size; halved on each 502 and kept small for the rest of the read. */
-  let prPageSize = PR_PAGE;
-  const sleep = input.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+  const sleep = input.sleep ?? realSleep;
+  // RELAYKICK1332: each paged read keeps its page size, halved on each 502 (page-retry.ts).
+  const prPager = pager(PR_PAGE);
+  const issuePager = pager(ISSUE_PAGE);
+  const relationsPager = pager(ISSUE_PAGE);
+  /** Counts one page; a smaller page counts as part of a page against the 300-page limit. */
+  const countPage = (p: Pager): void => {
+    if ((pages += 1) - smallPages > 300) throw new Error('GitHub collection page limit reached');
+    smallPages += 1 - p.size / p.full;
+  };
+  const shrinking = (
+    p: Pager,
+    what: string,
+    args: (size: number) => readonly string[],
+  ): Promise<string> => readShrinking({ pager: p, what, args, run: pageRun, sleep });
   const pageRun = async (args: readonly string[]): Promise<string> => {
     const out = await input.run(args);
     if (args[1] === 'graphql') input.progress?.(pages);
@@ -624,22 +642,21 @@ export async function refreshWork(input: {
       // #242: an incremental read of issues the probe saw no change in would find nothing; skip it.
       if (since !== null && !readsIssues(repository)) done = true;
       while (!done) {
-        if (++pages > 300) throw new Error('GitHub collection page limit reached');
+        countPage(issuePager);
         if (remaining < floor) throw new Error(`GitHub reserve reached (${remaining} left)`);
-        const query = `query($owner:String!,$name:String!,$cursor:String) { rateLimit { cost remaining } repository(owner:$owner,name:$name) { issues(first:100,after:$cursor,orderBy:{field:UPDATED_AT,direction:DESC}) { pageInfo { hasNextPage endCursor } nodes { ${issueFields} } } } }`;
-        const args = [
+        // oxlint-disable-next-line no-await-in-loop -- pagination needs the preceding cursor and remaining budget
+        const text = await shrinking(issuePager, `${repository} issues`, (size) => [
           'api',
           'graphql',
           '-f',
-          `query=${query}`,
+          `query=query($owner:String!,$name:String!,$cursor:String) { rateLimit { cost remaining } repository(owner:$owner,name:$name) { issues(first:${size},after:$cursor,orderBy:{field:UPDATED_AT,direction:DESC}) { pageInfo { hasNextPage endCursor } nodes { ${issueFields} } } } }`,
           '-f',
           `owner=${owner}`,
           '-f',
           `name=${name}`,
-        ];
-        if (cursor) args.push('-f', `cursor=${cursor}`);
-        // oxlint-disable-next-line no-await-in-loop -- pagination needs the preceding cursor and remaining budget
-        const answer = Answer.parse(JSON.parse(await pageRun(args))).data;
+          ...(cursor ? ['-f', `cursor=${cursor}`] : []),
+        ]);
+        const answer = Answer.parse(JSON.parse(text)).data;
         remaining = answer.rateLimit.remaining;
         const page = answer.repository.issues;
         if (!page) throw new Error('GitHub answered no issues');
@@ -674,21 +691,21 @@ export async function refreshWork(input: {
       const [owner = '', name = ''] = repository.split('/');
       let cursor: string | null = null;
       for (;;) {
-        if (++pages > 300) throw new Error('GitHub collection page limit reached');
+        countPage(relationsPager);
         if (remaining < floor) throw new Error(`GitHub reserve reached (${remaining} left)`);
-        const args = [
+        // oxlint-disable-next-line no-await-in-loop -- pagination needs the preceding cursor and remaining budget
+        const text = await shrinking(relationsPager, `${repository} issue links`, (size) => [
           'api',
           'graphql',
           '-f',
-          `query=${RELATIONS_QUERY}`,
+          `query=${relationsQuery(size)}`,
           '-f',
           `owner=${owner}`,
           '-f',
           `name=${name}`,
-        ];
-        if (cursor) args.push('-f', `cursor=${cursor}`);
-        // oxlint-disable-next-line no-await-in-loop -- pagination needs the preceding cursor and remaining budget
-        const answer = RelationsAnswer.parse(JSON.parse(await pageRun(args))).data;
+          ...(cursor ? ['-f', `cursor=${cursor}`] : []),
+        ]);
+        const answer = RelationsAnswer.parse(JSON.parse(text)).data;
         remaining = answer.rateLimit.remaining;
         const page = answer.repository.issues;
         for (const r of page.nodes) {
@@ -756,47 +773,24 @@ export async function refreshWork(input: {
         // #242: an incremental read of a state the probe saw no change in would find nothing; skip it.
         if (mergedSince !== null && !readsPrs(repository, state)) done = true;
         while (!done) {
-          // A smaller page counts as part of a page, so the limit still means about 300 full pages.
-          if ((pages += 1) - smallPages > 300)
-            throw new Error('GitHub collection page limit reached');
-          smallPages += 1 - prPageSize / PR_PAGE;
+          countPage(prPager);
           if (remaining < floor) throw new Error(`GitHub reserve reached (${remaining} left)`);
-          const prPage = async (): Promise<string> => {
-            const query = `query($owner:String!,$name:String!,$cursor:String) { rateLimit { cost remaining } repository(owner:$owner,name:$name) { pullRequests(states:${state},first:${prPageSize},after:$cursor,orderBy:{field:UPDATED_AT,direction:DESC}) { pageInfo { hasNextPage endCursor } nodes { ${PR_FIELDS} } } } }`;
-            const args = [
+          // oxlint-disable-next-line no-await-in-loop -- pagination needs its cursor and current reserve
+          const text = await shrinking(
+            prPager,
+            `${repository} ${state.toLowerCase()} PRs`,
+            (size) => [
               'api',
               'graphql',
               '-f',
-              `query=${query}`,
+              `query=query($owner:String!,$name:String!,$cursor:String) { rateLimit { cost remaining } repository(owner:$owner,name:$name) { pullRequests(states:${state},first:${size},after:$cursor,orderBy:{field:UPDATED_AT,direction:DESC}) { pageInfo { hasNextPage endCursor } nodes { ${PR_FIELDS} } } } }`,
               '-f',
               `owner=${owner}`,
               '-f',
               `name=${name}`,
-            ];
-            if (cursor) args.push('-f', `cursor=${cursor}`);
-            return pageRun(args);
-          };
-          // RELAYKICK1332: GitHub answers 502 when a page of PR cards is too big to build in time. Halve
-          // the page and try the same cursor again after a longer wait, so the pages already read stand;
-          // at the floor, stop and say which size was reached.
-          let text: string | undefined;
-          for (let attempt = 0; text === undefined; attempt++) {
-            try {
-              // oxlint-disable-next-line no-await-in-loop -- each try depends on the last one failing
-              text = await prPage();
-            } catch (error) {
-              const message = error instanceof Error ? error.message : String(error);
-              if (!TOO_BIG.test(message)) throw error;
-              if (prPageSize <= PR_PAGE_FLOOR)
-                throw new Error(
-                  `GitHub kept answering 502 for ${repository} ${state.toLowerCase()} PRs at page size ${prPageSize}`,
-                  { cause: error },
-                );
-              prPageSize = Math.max(PR_PAGE_FLOOR, Math.floor(prPageSize / 2));
-              // oxlint-disable-next-line no-await-in-loop -- back off before the smaller try
-              await sleep(PR_RETRY_MS * 2 ** attempt);
-            }
-          }
+              ...(cursor ? ['-f', `cursor=${cursor}`] : []),
+            ],
+          );
           const answer = Answer.parse(JSON.parse(text)).data;
           remaining = answer.rateLimit.remaining;
           const page = answer.repository.pullRequests;

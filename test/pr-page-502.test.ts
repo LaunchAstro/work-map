@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { emptyWorkCache, refreshWork } from '../src/readers/work-github.ts';
+import { emptyWorkCache, probeChanges, refreshWork } from '../src/readers/work-github.ts';
+import { emptyCache, refresh } from '../src/readers/github.ts';
+import { readShrinking, pager } from '../src/readers/page-retry.ts';
 import type { Project } from '../src/readers/project.ts';
 
 // RELAYKICK1332: GitHub answers 502 when a PR card page (files, comments, timeline) is too big. The read
@@ -156,5 +158,283 @@ describe('a PR card page GitHub answers with 502', () => {
     });
     expect(cache.error).toMatch(/401/);
     expect(calls).toBe(1);
+  });
+});
+
+describe('an issue card page GitHub answers with 502', () => {
+  it('halves the issue page too and carries on from its cursor, reading every issue once', async () => {
+    const ISSUES = 250;
+    const asked: { offset: number; size: number; ok: boolean }[] = [];
+    const ticketProject: Project = {
+      ...project,
+      progress: { basis: 'ticket-count', repositories: { 'Acme/app': 'app' } },
+    };
+    const cache = await refreshWork({
+      project: ticketProject,
+      cache: emptyWorkCache('demo'),
+      now: new Date(t0),
+      sleep: async () => {},
+      run: async (args) => {
+        if (args[1] === 'rate_limit')
+          return JSON.stringify({
+            resources: { core: { remaining: 5000 }, graphql: { remaining: 5000 } },
+          });
+        const query = args.join(' ');
+        const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
+        if (/pullRequests\(states/.test(query))
+          return JSON.stringify({
+            data: { rateLimit: { remaining: 4900 }, repository: { pullRequests: empty } },
+          });
+        const size = Number(/issues\(first:(\d+)/.exec(query)?.[1] ?? 0);
+        const cursor = args.find((a) => a.startsWith('cursor='));
+        const offset = cursor ? Number(cursor.slice('cursor='.length)) : 0;
+        const ok = size <= 25 || offset < 100;
+        asked.push({ offset, size, ok });
+        if (!ok) throw new Error('Command failed: gh api graphql\ngh: HTTP 502');
+        const nodes = Array.from({ length: ISSUES }, (_u, i) => ({
+          number: i + 1,
+          title: `Issue ${i + 1}`,
+          body: '',
+          url: `https://github.com/Acme/app/issues/${i + 1}`,
+          state: 'OPEN',
+          stateReason: null,
+          updatedAt: iso(t0 - (i + 1) * 60_000),
+          repository: { nameWithOwner: 'Acme/app' },
+          parent: null,
+          labels: { totalCount: 0, nodes: [] },
+          blockedBy: { totalCount: 0, nodes: [] },
+          closedAt: null,
+          duplicateOf: null,
+          comments: { totalCount: 0, nodes: [] },
+        })).slice(offset, offset + size);
+        const hasNextPage = offset + size < ISSUES;
+        return JSON.stringify({
+          data: {
+            rateLimit: { remaining: 4900 },
+            repository: {
+              issues: {
+                pageInfo: { hasNextPage, endCursor: hasNextPage ? String(offset + size) : null },
+                nodes,
+              },
+            },
+          },
+        });
+      },
+    });
+    expect(cache.error).toBeNull();
+    expect(Object.keys(cache.issues)).toHaveLength(ISSUES);
+    expect(asked.slice(0, 4)).toEqual([
+      { offset: 0, size: 100, ok: true },
+      { offset: 100, size: 100, ok: false },
+      { offset: 100, size: 50, ok: false },
+      { offset: 100, size: 25, ok: true },
+    ]);
+    const read = asked.filter((a) => a.ok).map((a) => a.offset);
+    expect(new Set(read).size).toBe(read.length);
+  });
+});
+
+const offsetOf = (args: readonly string[], name = 'cursor'): number => {
+  const c = args.find((a) => a.startsWith(`${name}=`));
+  return c ? Number(c.slice(name.length + 1)) : 0;
+};
+const bad = (): never => {
+  throw new Error('Command failed: gh api graphql\ngh: HTTP 502');
+};
+
+describe('the shared page reader', () => {
+  it('passes a page through, halves on 502 or 504 or a timeout, and stops at the floor', async () => {
+    const sizes: number[] = [];
+    const p = pager(40);
+    const text = await readShrinking({
+      pager: p,
+      what: 'a read',
+      args: (size) => [String(size)],
+      run: async ([size]) => {
+        sizes.push(Number(size));
+        if (Number(size) > 10) throw new Error(sizes.length === 1 ? 'HTTP 504' : 'timed out');
+        return 'ok';
+      },
+      sleep: async () => {},
+    });
+    expect(text).toBe('ok');
+    expect(sizes).toEqual([40, 20, 10]);
+    expect(p.size).toBe(10);
+  });
+});
+
+describe('the issue links sweep GitHub answers with 502', () => {
+  it('halves the links page on the changed-only read and finishes it', async () => {
+    const sizes: number[] = [];
+    const issue = (n: number) => ({
+      number: n,
+      title: `Issue ${n}`,
+      body: '',
+      url: `https://github.com/Acme/app/issues/${n}`,
+      state: 'OPEN',
+      stateReason: null,
+      updatedAt: iso(t0 - n * 60_000),
+      repository: { nameWithOwner: 'Acme/app' },
+      parent: null,
+      labels: { totalCount: 0, nodes: [] },
+      blockedBy: { totalCount: 0, nodes: [] },
+      closedAt: null,
+      duplicateOf: null,
+      comments: { totalCount: 0, nodes: [] },
+    });
+    const run = async (args: readonly string[]): Promise<string> => {
+      if (args[1] === 'rate_limit')
+        return JSON.stringify({
+          resources: { core: { remaining: 5000 }, graphql: { remaining: 5000 } },
+        });
+      const query = args.join(' ');
+      const empty = { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] };
+      if (/pullRequests\(states/.test(query))
+        return JSON.stringify({
+          data: { rateLimit: { remaining: 4900 }, repository: { pullRequests: empty } },
+        });
+      const size = Number(/issues\(first:(\d+)/.exec(query)?.[1] ?? 0);
+      const offset = offsetOf(args);
+      const all = Array.from({ length: 120 }, (_u, i) => issue(i + 1));
+      if (query.includes('CREATED_AT')) {
+        sizes.push(size);
+        if (size > 30) bad();
+        const nodes = all.slice(offset, offset + size).map((i) => ({
+          number: i.number,
+          repository: i.repository,
+          parent: null,
+          blockedBy: { totalCount: 0, nodes: [] },
+        }));
+        const more = offset + size < all.length;
+        return JSON.stringify({
+          data: {
+            rateLimit: { remaining: 4900 },
+            repository: {
+              issues: {
+                pageInfo: { hasNextPage: more, endCursor: more ? String(offset + size) : null },
+                nodes,
+              },
+            },
+          },
+        });
+      }
+      const nodes = all.slice(offset, offset + size);
+      const more = offset + size < all.length;
+      return JSON.stringify({
+        data: {
+          rateLimit: { remaining: 4900 },
+          repository: {
+            issues: {
+              pageInfo: { hasNextPage: more, endCursor: more ? String(offset + size) : null },
+              nodes,
+            },
+          },
+        },
+      });
+    };
+    const first = await refreshWork({
+      project,
+      cache: emptyWorkCache('demo'),
+      run,
+      now: new Date(t0),
+      sleep: async () => {},
+    });
+    expect(first.error).toBeNull();
+    const second = await refreshWork({
+      project,
+      cache: first,
+      run,
+      now: new Date(t0 + 60_000),
+      sleep: async () => {},
+    });
+    expect(second.error).toBeNull();
+    expect(sizes.slice(0, 3)).toEqual([100, 50, 25]);
+    expect(Object.keys(second.issues)).toHaveLength(120);
+  });
+});
+
+describe('the change probe GitHub answers with 502', () => {
+  it('halves the probe page and still answers', async () => {
+    const sizes: number[] = [];
+    const out = await probeChanges({
+      repos: ['Acme/app'],
+      since: t0 - 3_600_000,
+      remaining: 5000,
+      floor: 100,
+      sleep: async () => {},
+      run: async (args) => {
+        const size = Number(/first:(\d+)/.exec(args.join(' '))?.[1] ?? 0);
+        sizes.push(size);
+        if (size > 50) bad();
+        return JSON.stringify({
+          data: {
+            rateLimit: { remaining: 4900 },
+            search: {
+              issueCount: 1,
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: [
+                { kind: 'Issue', updatedAt: iso(t0), repository: { nameWithOwner: 'Acme/app' } },
+              ],
+            },
+          },
+        });
+      },
+    });
+    expect(sizes).toEqual([100, 50]);
+    expect(out.changes?.get('Acme/app')?.issues).toBe(true);
+  });
+});
+
+describe('the merges read GitHub answers with 502', () => {
+  it('halves the merges page and carries on from its cursor', async () => {
+    const asked: { offset: number; n: number; ok: boolean }[] = [];
+    const merged = Array.from({ length: 80 }, (_u, i) => ({
+      number: i + 1,
+      title: `PR ${i + 1}`,
+      body: 'Why: x',
+      url: `https://github.com/Acme/app/pull/${i + 1}`,
+      mergedAt: iso(t0 - (i + 1) * 60_000),
+      updatedAt: iso(t0 - (i + 1) * 60_000),
+      headRefName: `b-${i + 1}`,
+      labels: { nodes: [] },
+    }));
+    const { cache, log } = await refresh({
+      cache: emptyCache(),
+      repo: 'Acme/app',
+      now: new Date(t0),
+      sleep: async () => {},
+      run: async (args) => {
+        if (args[1] === 'rate_limit')
+          return JSON.stringify({
+            resources: { core: { remaining: 5000 }, graphql: { remaining: 5000 } },
+          });
+        const n = Number(args.find((a) => a.startsWith('n='))?.slice(2) ?? 0);
+        const offset = offsetOf(args, 'prCursor');
+        const ok = n <= 12 || offset < 50;
+        asked.push({ offset, n, ok });
+        if (!ok) bad();
+        const more = offset + n < merged.length;
+        return JSON.stringify({
+          data: {
+            rateLimit: { cost: 1, remaining: 4900 },
+            repository: {
+              pullRequests: {
+                pageInfo: { hasNextPage: more, endCursor: more ? String(offset + n) : null },
+                nodes: merged.slice(offset, offset + n),
+              },
+            },
+            search: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+          },
+        });
+      },
+    });
+    expect(log.error).toBeUndefined();
+    expect(Object.keys(cache.prs)).toHaveLength(80);
+    expect(asked.slice(0, 4)).toEqual([
+      { offset: 0, n: 50, ok: true },
+      { offset: 50, n: 50, ok: false },
+      { offset: 50, n: 25, ok: false },
+      { offset: 50, n: 12, ok: true },
+    ]);
   });
 });
