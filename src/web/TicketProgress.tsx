@@ -26,6 +26,8 @@ export function TicketDetails(props: {
   bugs?: TicketCounts | undefined;
   /** The same scope's question cards, left out of every count. */
   questions?: readonly ProgressTicket[] | undefined;
+  /** Tickets homed elsewhere whose also labels name this scope: listed, counted only at home. */
+  also?: readonly ProgressTicket[] | undefined;
   progress: TicketProgress;
   failed: boolean;
   now: number;
@@ -99,6 +101,23 @@ export function TicketDetails(props: {
           >
             <p>{ticketWords(props.bugs, true)}</p>
             <TicketLinks tickets={props.bugs.tickets} />
+          </CalloutGroup>
+        ) : null}
+        {props.also?.length ? (
+          <CalloutGroup title="Also touches, counted in its home section" count={props.also.length}>
+            <ul>
+              {props.also.map((ticket) => (
+                <li key={ticket.key}>
+                  <a href={ticket.url} target="_blank" rel="noreferrer">
+                    {ticket.key} · {ticket.title}
+                  </a>
+                  <span>
+                    {' '}
+                    · {ticket.state} · counted in {ticket.section ?? 'no section'}
+                  </span>
+                </li>
+              ))}
+            </ul>
           </CalloutGroup>
         ) : null}
         {props.questions?.length ? (

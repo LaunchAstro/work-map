@@ -137,6 +137,7 @@ const ProjectSchema: z.ZodType<Project> = z.object({
           .record(z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#[1-9]\d*$/), z.string().min(1))
           .optional(),
         areaLabel: z.string().min(1).optional(),
+        alsoLabel: z.string().min(1).optional(),
         bugLabels: z.array(z.string().min(1)).optional(),
         featureUnits: z.array(z.string().min(1)).optional(),
         featureIssues: issueKeys.optional(),
@@ -250,6 +251,11 @@ export interface Project {
          * other rule (code-factory#44).
          */
         readonly areaLabel?: string | undefined;
+        /**
+         * The prefix of a label naming another section a ticket also touches, such as `also: `. The
+         * ticket is listed there apart and counted only in its home section.
+         */
+        readonly alsoLabel?: string | undefined;
         /** Labels of question cards (grilling, research, prototype): counted nowhere. */
         readonly skipLabels?: readonly string[] | undefined;
         /**

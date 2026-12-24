@@ -131,6 +131,11 @@ export interface TicketProgress {
   readonly skipped?: readonly ProgressTicket[] | undefined;
   /** Sections whose percentages wait because a card placed there had its labels cut short. */
   readonly pendingSections?: readonly string[] | undefined;
+  /**
+   * With `alsoLabel` set: per section, the keys of tickets whose also labels name it while their home is
+   * elsewhere. Listed on that section apart, never counted there.
+   */
+  readonly alsoTouches?: Readonly<Record<string, readonly string[]>> | undefined;
 }
 export interface BugCounts {
   readonly byNode: Readonly<Record<string, TicketCounts>>;
@@ -415,6 +420,18 @@ export function buildTicketProgress(input: {
     });
     return hits.length && new Set(hits.map((n) => n.section)).size === 1 ? hits[0]! : null;
   };
+  /** The diagram sections a ticket's also labels name; `outside` and unknown names are ignored. */
+  const alsoOf = (labels: readonly string[]): Set<string> => {
+    const prefix = settings.alsoLabel;
+    return new Set(
+      prefix
+        ? labels.flatMap((label) => {
+            const section = label.startsWith(prefix) ? label.slice(prefix.length).trim() : '';
+            return sections.has(section) ? [section] : [];
+          })
+        : [],
+    );
+  };
   const resolve = (
     key: string,
     visited = new Set<string>(),
@@ -657,6 +674,12 @@ export function buildTicketProgress(input: {
       ]),
     );
   const allCurrent = complete && !pendingSections.length;
+  // A ticket counts once, in its home; each other section its also labels name lists it apart.
+  const alsoTouches: Record<string, string[]> = {};
+  for (const t of all)
+    for (const id of alsoOf(input.issues[t.key]?.labels ?? []))
+      if (id !== t.section) (alsoTouches[id] ??= []).push(t.key);
+  for (const list of Object.values(alsoTouches)) list.sort();
   return {
     schema: TICKET_PROGRESS_SCHEMA,
     basis: 'ticket-count',
@@ -681,6 +704,7 @@ export function buildTicketProgress(input: {
     bugs: { byNode: perSection(bugs), totals: ticketCounts(bugs, allCurrent) },
     skipped,
     pendingSections,
+    ...(settings.alsoLabel ? { alsoTouches } : {}),
   };
 }
 const counts = z.strictObject({
@@ -713,6 +737,7 @@ const schema = z.strictObject({
   bugs: z.strictObject({ byNode: z.record(z.string(), counts), totals: counts }).optional(),
   skipped: z.array(TicketSchema).optional(),
   pendingSections: z.array(z.string()).optional(),
+  alsoTouches: z.record(z.string(), z.array(z.string())).optional(),
 });
 /** Every ticket in a by-section count, with the section it is filed under. */
 const flatten = (
@@ -830,6 +855,14 @@ export function currentTicketProgress(
       return null;
   }
   if (!rollup(placed, p.totals) || (p.bugs && !rollup(placedBugs, p.bugs.totals))) return null;
+  // An also-touches entry names a section of the map and a ticket in the inventory whose home is elsewhere.
+  for (const [id, list] of Object.entries(p.alsoTouches ?? {}))
+    if (
+      !Object.hasOwn(p.byNode, id) ||
+      new Set(list).size !== list.length ||
+      list.some((key) => !read.has(key) || read.get(key)!.section === id)
+    )
+      return null;
   if (v3) return p as TicketProgress;
   // A version 2 snapshot reads as version 3 with every count recomputed (old fields unchanged).
   const upgrade = (byNode: Readonly<Record<string, TicketCounts>>) =>
@@ -850,6 +883,24 @@ export function currentTicketProgress(
         }
       : {}),
   } as TicketProgress;
+}
+/** The tickets whose also labels name this section, each with its home section (`section`). */
+export function alsoTouching(progress: TicketProgress, section: string): ProgressTicket[] {
+  const keys = new Set(
+    progress.alsoTouches && Object.hasOwn(progress.alsoTouches, section)
+      ? progress.alsoTouches[section]
+      : [],
+  );
+  if (!keys.size) return [];
+  return [
+    ...Object.values(progress.byNode).flatMap((g) => g.tickets),
+    ...Object.values(progress.bugs?.byNode ?? {}).flatMap((g) => g.tickets),
+    ...progress.unplaced,
+    ...progress.outside,
+    ...(progress.skipped ?? []),
+  ]
+    .filter((t) => keys.has(t.key))
+    .toSorted((a, b) => a.key.localeCompare(b.key));
 }
 export function ticketProgressCurrent(
   progress: TicketProgress | undefined,

@@ -3,6 +3,7 @@ import { featureSummary } from './feature-summary.ts';
 import { useState, type ReactNode } from 'react';
 import type { NodeView, Snapshot } from '../core/contract.ts';
 import {
+  alsoTouching,
   pendingTicketProgress,
   ticketCountMap,
   ticketProgressCurrent,
@@ -55,6 +56,11 @@ export function SectionCallout(props: {
           counts={props.snapshot.ticketProgress?.byNode[n.id]}
           bugs={props.snapshot.ticketProgress?.bugs?.byNode[n.id]}
           questions={props.snapshot.ticketProgress?.skipped?.filter((t) => t.section === n.id)}
+          also={
+            props.snapshot.ticketProgress
+              ? alsoTouching(props.snapshot.ticketProgress, n.id)
+              : undefined
+          }
           progress={props.snapshot.ticketProgress ?? pendingTicketProgress()}
           failed={props.ticketFailed}
           now={props.now}
