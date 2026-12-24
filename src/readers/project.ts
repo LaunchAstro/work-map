@@ -138,6 +138,7 @@ const ProjectSchema: z.ZodType<Project> = z.object({
           .optional(),
         areaLabel: z.string().min(1).optional(),
         alsoLabel: z.string().min(1).optional(),
+        securityLabels: z.array(z.string().min(1)).optional(),
         bugLabels: z.array(z.string().min(1)).optional(),
         featureUnits: z.array(z.string().min(1)).optional(),
         featureIssues: issueKeys.optional(),
@@ -256,6 +257,10 @@ export interface Project {
          * ticket is listed there apart and counted only in its home section.
          */
         readonly alsoLabel?: string | undefined;
+        /**
+         * Labels of security tickets, which need no public grade; unset, `security` and `sensitive`.
+         */
+        readonly securityLabels?: readonly string[] | undefined;
         /** Labels of question cards (grilling, research, prototype): counted nowhere. */
         readonly skipLabels?: readonly string[] | undefined;
         /**

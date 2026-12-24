@@ -131,11 +131,20 @@ export interface TicketProgress {
   readonly skipped?: readonly ProgressTicket[] | undefined;
   /** Sections whose percentages wait because a card placed there had its labels cut short. */
   readonly pendingSections?: readonly string[] | undefined;
+  /** With `areaLabel` set: every open ticket missing an area label, a type or a bug grade. */
+  readonly unlabelled?: readonly UnlabelledTicket[] | undefined;
   /**
    * With `alsoLabel` set: per section, the keys of tickets whose also labels name it while their home is
    * elsewhere. Listed on that section apart, never counted there.
    */
   readonly alsoTouches?: Readonly<Record<string, readonly string[]>> | undefined;
+}
+export type MissingLabel = 'area' | 'type' | 'grade';
+export interface UnlabelledTicket {
+  readonly key: string;
+  readonly title: string;
+  readonly url: string;
+  readonly missing: readonly MissingLabel[];
 }
 export interface BugCounts {
   readonly byNode: Readonly<Record<string, TicketCounts>>;
@@ -184,6 +193,27 @@ export function privateType(
             ? 'bug'
             : undefined;
 }
+/**
+ * A bug's grade: its one severity label, else its key in the major or minor list. Two severity labels
+ * that disagree grade nothing.
+ */
+export function bugGrade(
+  settings: TicketCountSettings,
+  key: string,
+  labels: readonly string[],
+): 'major' | 'minor' | undefined {
+  const major = matches(labels, settings.majorBugLabels);
+  const minor = matches(labels, settings.minorBugLabels);
+  if (major || minor) return major === minor ? undefined : major ? 'major' : 'minor';
+  return settings.majorBugIssues?.includes(key)
+    ? 'major'
+    : settings.minorBugIssues?.includes(key)
+      ? 'minor'
+      : undefined;
+}
+/** The labels that mark a security ticket, which needs no public grade. */
+export const securityLabels = (settings: TicketCountSettings): readonly string[] =>
+  settings.securityLabels ?? ['security', 'sensitive'];
 type Status = 'done' | 'open' | 'dropped' | 'unknown';
 const plainStatus = (state: string | null, stateReason: string | null | undefined): Status =>
   state === null || state === 'OPEN'
@@ -674,6 +704,37 @@ export function buildTicketProgress(input: {
       ]),
     );
   const allCurrent = complete && !pendingSections.length;
+  // Every open ticket missing an area, a type or a bug grade is named, so nothing is guessed or lost.
+  const unlabelled = Object.values(input.issues)
+    .filter(
+      (issue) =>
+        issue.state === 'OPEN' &&
+        !input.historical?.has(issue.key) &&
+        input.project.repos.includes(issue.key.split('#')[0] ?? ''),
+    )
+    .flatMap((issue): UnlabelledTicket[] => {
+      const lacks: MissingLabel[] = [];
+      if (!areaOf(issue.labels)) lacks.push('area');
+      const typed =
+        [
+          settings.bugLabels,
+          settings.skipLabels,
+          settings.featureLabels,
+          settings.otherLabels,
+        ].some((rule) => matches(issue.labels, rule)) ||
+        typeLists(settings).some((list) => list.includes(issue.key));
+      if (!typed) lacks.push('type');
+      if (
+        kind.get(issue.key) === 'bug' &&
+        !matches(issue.labels, securityLabels(settings)) &&
+        !bugGrade(settings, issue.key, issue.labels)
+      )
+        lacks.push('grade');
+      return lacks.length
+        ? [{ key: issue.key, title: issue.title, url: issue.url, missing: lacks }]
+        : [];
+    })
+    .toSorted((a, b) => a.key.localeCompare(b.key, 'en', { numeric: true }));
   // A ticket counts once, in its home; each other section its also labels name lists it apart.
   const alsoTouches: Record<string, string[]> = {};
   for (const t of all)
@@ -705,6 +766,7 @@ export function buildTicketProgress(input: {
     skipped,
     pendingSections,
     ...(settings.alsoLabel ? { alsoTouches } : {}),
+    ...(settings.areaLabel ? { unlabelled } : {}),
   };
 }
 const counts = z.strictObject({
@@ -738,6 +800,16 @@ const schema = z.strictObject({
   skipped: z.array(TicketSchema).optional(),
   pendingSections: z.array(z.string()).optional(),
   alsoTouches: z.record(z.string(), z.array(z.string())).optional(),
+  unlabelled: z
+    .array(
+      z.strictObject({
+        key: z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#[1-9]\d*$/),
+        title: z.string(),
+        url: z.string(),
+        missing: z.array(z.enum(['area', 'type', 'grade'])).min(1),
+      }),
+    )
+    .optional(),
 });
 /** Every ticket in a by-section count, with the section it is filed under. */
 const flatten = (
@@ -815,7 +887,11 @@ export function currentTicketProgress(
   ];
   if (new Set(inventory.map((t) => t.key)).size !== inventory.length || inventory.length > 20_000)
     return null;
-  if (inventory.some((t) => t.url !== `https://github.com/${t.key.replace('#', '/issues/')}`))
+  if (
+    [...inventory, ...(p.unlabelled ?? [])].some(
+      (t) => t.url !== `https://github.com/${t.key.replace('#', '/issues/')}`,
+    )
+  )
     return null;
   if (
     p.outside.some((t) => t.section !== 'outside') ||
