@@ -7,6 +7,7 @@ import {
   type Snapshot,
 } from '../core/contract.ts';
 import { currentTicketProgress } from '../core/ticket-progress.ts';
+import { currentBranches } from '../core/branches.ts';
 import { currentLoadingBay } from '../core/loading-bay.ts';
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -131,6 +132,13 @@ export function currentSnapshot(value: unknown): Snapshot | null {
     };
   }
   if (!object(value)) return null;
+  if (Object.hasOwn(value, 'branches')) {
+    // Branches of the wrong shape are left out; the rest of the snapshot stands.
+    const { branches, ...rest } = value;
+    const read = currentBranches(branches);
+    value = { ...rest, ...(read ? { branches: read } : {}) };
+    if (!object(value)) return null;
+  }
   if (!Object.hasOwn(value, 'loadingBay')) return value as unknown as Snapshot;
   const { loadingBay, ...ordinary } = value;
   const bay = currentLoadingBay(loadingBay);

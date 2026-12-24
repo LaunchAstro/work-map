@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
+import { BranchExceptionsSchema, type BranchExceptions } from '../core/branches.ts';
 import { classificationEnabled } from '../core/ticket-classification.ts';
 import { matches, typeLists } from '../core/ticket-progress.ts';
 import { SpecMembershipSchema, type SpecMembership } from '../core/spec-progress.ts';
@@ -124,6 +125,7 @@ const ProjectSchema: z.ZodType<Project> = z.object({
     )
     .optional(),
   planningSections: z.array(z.string().min(1)).optional(),
+  branchCompareCap: z.number().int().min(0).max(5000).optional(),
   timeZone: z.string().refine(isTimeZone, 'an IANA time zone, such as Europe/London').optional(),
   locale: z.string().refine(isLocale, 'a BCP 47 locale, such as en-GB').optional(),
   specDocuments: z.record(z.string().min(1), z.array(specDocument)).optional(),
@@ -218,6 +220,8 @@ export interface Project {
   readonly reviewDebtLabels?: readonly string[] | undefined;
   /** The title switch-on issues start with, any case; unset, Switch-on. */
   readonly switchOnTitle?: string | undefined;
+  /** The branch compare calls one Sync may make; unset, 200. */
+  readonly branchCompareCap?: number | undefined;
   /** Sections whose build work is planning documents, so docs-only PRs tick build there. */
   readonly planningSections?: readonly string[] | undefined;
   /** Spec documents per section, as `owner/repo:path` on the default branch; each ticks spec when it exists. */
@@ -309,6 +313,8 @@ export interface ProjectContext {
   readonly config: string;
   /** Security tickets' private grades by key, from `security-grades.json` beside the settings file. */
   readonly securityGrades: SecurityGrades;
+  /** Branch homes set by hand, from `branch-exceptions.json` beside the settings file. */
+  readonly branchExceptions: BranchExceptions;
   /** Problems with optional settings files, each ignored rather than stopping the collector. */
   readonly warnings: readonly string[];
 }
@@ -364,6 +370,33 @@ function flowSections(path: string): Set<string> | undefined {
     return new Set(flow.nodes.map((node) => node.id));
   } catch {
     return undefined;
+  }
+}
+/** Branch homes set by hand, which win over the files a branch changes. */
+export const BRANCH_EXCEPTIONS_FILE = 'branch-exceptions.json';
+/** Reads `branch-exceptions.json` from the settings folder: absent, none; invalid, none and a warning. */
+export function readBranchExceptions(config: string): {
+  exceptions: BranchExceptions;
+  warning: string | null;
+} {
+  let text: string;
+  try {
+    text = readFileSync(join(dirname(resolve(config)), BRANCH_EXCEPTIONS_FILE), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+      return { exceptions: {}, warning: null };
+    return {
+      exceptions: {},
+      warning: `${BRANCH_EXCEPTIONS_FILE} could not be read, so it was ignored`,
+    };
+  }
+  try {
+    return { exceptions: BranchExceptionsSchema.parse(JSON.parse(text)).branches, warning: null };
+  } catch {
+    return {
+      exceptions: {},
+      warning: `${BRANCH_EXCEPTIONS_FILE} is not valid, so it was ignored: each "<owner/repo>:<branch>" entry needs home and reason`,
+    };
   }
 }
 export function readProject(config: string, root?: string): ProjectContext {
@@ -424,11 +457,13 @@ export function readProject(config: string, root?: string): ProjectContext {
       throw new Error(`Spec document repository is not configured: ${repository}`);
   }
   const security = readSecurityGrades(file);
+  const exceptions = readBranchExceptions(file);
   return {
     project,
     root: resolve(root ?? dirname(file)),
     config: file,
     securityGrades: security.grades,
-    warnings: security.warning ? [security.warning] : [],
+    branchExceptions: exceptions.exceptions,
+    warnings: [security.warning, exceptions.warning].filter((w): w is string => w !== null),
   };
 }

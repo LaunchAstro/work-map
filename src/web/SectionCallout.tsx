@@ -12,6 +12,7 @@ import { hasOutcomes } from './outcomes.ts';
 import { Callout, CalloutGroup } from './Callout.tsx';
 import { buildSectionBrief, sectionBriefMarkdown } from './sectionBrief.ts';
 import { DaysLeft, TicketDetails } from './TicketProgress.tsx';
+import { BranchList } from './Branches.tsx';
 import { shortStamp, type View } from './words.ts';
 
 export function SectionCallout(props: {
@@ -152,6 +153,14 @@ export function SectionCallout(props: {
             </CalloutGroup>
           ))}
         {opted && <CalloutGroup title="Ticket counts and mapping">{inventory}</CalloutGroup>}
+        {props.snapshot.branches ? (
+          <CalloutGroup
+            title="Branches with unmerged work"
+            count={props.snapshot.branches.branches.filter((b) => b.home === n.id).length}
+          >
+            <BranchList branches={props.snapshot.branches} section={n.id} />
+          </CalloutGroup>
+        ) : null}
         <CalloutGroup title="Sources and status">
           {brief.source.map((source, index) => (
             <p key={index}>{source}</p>

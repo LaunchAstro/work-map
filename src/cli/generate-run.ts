@@ -5,6 +5,8 @@ import { buildLoadingBay, SEAT_GAUGE_PENDING } from '../core/loading-bay.ts';
 import { VersionSitesSchema, currentVersions, type VersionSite } from '../core/versions.ts';
 import { failedVersions, refreshVersions } from '../readers/versions.ts';
 import { refreshMapGaps } from '../readers/map-gaps.ts';
+import { DEFAULT_COMPARE_CAP, refreshBranches } from '../readers/branches.ts';
+import { placeBranches, readBranchCache } from '../core/branches.ts';
 import { currentMapGapReport, mapGapCollectionFailure } from '../core/map-gaps.ts';
 import { createHash } from 'node:crypto';
 import type { SyncProgress, SyncStep } from '../core/sync-progress.ts';
@@ -98,6 +100,7 @@ const {
   project,
   root: repoRoot,
   securityGrades,
+  branchExceptions,
   warnings: settingsWarnings,
 } = readProject(values.project, values['repo-root']);
 for (const warning of settingsWarnings) console.error(`Warning: ${warning}`);
@@ -150,6 +153,16 @@ const sectionConnectionsOf = (
   cache?.repo === project.productRepo && cache.sections
     ? { sectionConnections: cache.sections }
     : {};
+/** Branches with unmerged work placed against the section map in use, when Sync has read them. */
+const branchesOf = (
+  map: SectionMapFile | null,
+  sections: readonly string[],
+): { branches?: ReturnType<typeof placeBranches> } => {
+  const cache = readBranchCache(readJson<unknown>(join(data, 'branches.json'), null));
+  return map?.repo === project.productRepo && cache?.repo === project.productRepo
+    ? { branches: placeBranches({ cache, map, sections, exceptions: branchExceptions }) }
+    : {};
+};
 /** The sections that own at least one path glob; nothing without a section map. */
 const ownedSectionsOf = (map: SectionMapFile | null): { ownedSections?: string[] } =>
   map
@@ -361,6 +374,10 @@ function prepareSnapshot(
         : {}),
       generatedAt: new Date().toISOString(),
       mapGaps,
+      ...branchesOf(
+        sectionMap,
+        nodes.map((node) => node.id),
+      ),
       ...sectionConnectionsOf(
         readConnectionsCache(readJson<unknown>(join(data, 'repo-connections.json'), null)),
       ),
@@ -500,6 +517,19 @@ async function refreshExtras(work: WorkCache, tagged: (reader: string) => GhRun)
       });
       writeAtomic('map-gap-cache.json', gaps.cache);
       writeAtomic('map-gaps.json', gaps.report);
+      try {
+        // Branches with unmerged work: only branches whose head moved are compared, up to the cap.
+        writeAtomic(
+          'branches.json',
+          await refreshBranches({
+            repo: project.productRepo,
+            run: (args) => tagged('branches')(args, 15_000, 8 * 1024 * 1024),
+            previous: readBranchCache(readJson<unknown>(join(data, 'branches.json'), null)),
+            cap: project.branchCompareCap ?? DEFAULT_COMPARE_CAP,
+            now: new Date(),
+          }),
+        );
+      } catch {}
     } else writeAtomic('map-gaps.json', null);
   } catch {
     writeAtomic(

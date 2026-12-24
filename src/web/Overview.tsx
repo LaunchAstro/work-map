@@ -3,6 +3,7 @@
 // The overview strip under the header: merge progress or project scope, the merge summary, and the
 // placement counts (PRs not placed and map gaps, or tickets, PRs and files not placed apart).
 import { FeatureMeters } from './FeatureMeters.tsx';
+import { UnplacedBranches, unreadWords } from './Branches.tsx';
 import { featureSummary } from './feature-summary.ts';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import type { PrView, Snapshot } from '../core/contract.ts';
@@ -374,6 +375,23 @@ export function Overview({
               </span>
             </button>
           )}
+          {s.branches ? (
+            <button
+              type="button"
+              className="m gaps"
+              onClick={() => setShowUnmapped((v) => !v)}
+              title={
+                unreadWords(s.branches) ??
+                'Branches with unmerged work no section could place, read on Sync'
+              }
+            >
+              <span className="ml">Branches not placed</span>
+              <span className="big">
+                {s.branches.branches.filter((b) => b.home === null).length}
+              </span>
+              {s.branches.unread ? <small>{s.branches.unread} unread</small> : null}
+            </button>
+          ) : null}
           {unlabelled ? (
             <button
               type="button"
@@ -440,6 +458,7 @@ export function Overview({
           ))}
         </ul>
       ) : null}
+      {showUnmapped && s.branches ? <UnplacedBranches branches={s.branches} /> : null}
       {showUnmapped && unlabelled && unlabelledShown ? (
         <ul className="ov-list" aria-label={`Tickets missing labels: ${unlabelled.length}`}>
           {unlabelled.map((t) => (

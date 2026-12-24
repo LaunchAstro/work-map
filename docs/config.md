@@ -15,6 +15,7 @@ A project keeps its config in its own roadmap repository. Each running map also 
 | PR mapping (`files.mapping`)   | roadmap repository    | no     | Hand-approved placements for merged PRs and switch-on issues.                         |
 | section map (`files.sections`) | roadmap repository    | no     | Which source paths each section owns, and which map issues belong to which section.   |
 | `security-grades.json`         | beside `project.json` | no     | Private grades of security tickets. See [security-grades.json](#security-gradesjson). |
+| `branch-exceptions.json`       | beside `project.json` | no     | Branch homes set by hand. See [branch-exceptions.json](#branch-exceptionsjson).       |
 | `maps.json`                    | data folder           | no     | Tabs that link several local maps.                                                    |
 | `versions.config.json`         | data folder           | no     | Public sites whose served build is compared with the product repository.              |
 
@@ -47,6 +48,23 @@ Optional, and private: keep it out of any public repository. It sits in the same
 ```
 
 `grade` is `major` or `minor`; `place` (a file or folder in the repository) and `reason` are required and stay in the file: the map shows neither. A grade applies only to a ticket with one of `progress.securityLabels` and no severity label, and counts in its section's major or minor bug totals like any other grade. An invalid file is reported as a warning in the collector's log and grades nothing; the map still draws.
+
+## branch-exceptions.json
+
+Optional. It sits in the same folder as `project.json` and gives a branch a home by hand, ahead of the files it changes:
+
+```json
+{
+  "branches": {
+    "Owner/repo:release/tools": {
+      "home": "outside",
+      "reason": "Release tooling, not product work."
+    }
+  }
+}
+```
+
+`home` is a section id on the diagram or `outside`; an entry naming neither is ignored. `reason` is shown beside the branch. An invalid file is reported as a warning in the collector's log and places nothing; the map still draws.
 
 ## project.json
 
@@ -226,6 +244,8 @@ Retired. `{ "basis": "estimated-scope", "scope": "<relative path>" }` is still a
 Both go into `snapshot.json` as `display`. A browser that lacks the zone shows UTC+10 instead, and one that lacks the locale writes `en-AU`; the other setting still holds.
 
 #### Planning sections
+
+`branchCompareCap`: the most compare calls one Sync makes to place branches, 0 to 5000; unset, 200. With a section map, Sync lists the product repository's branches and, for each branch but the default whose head is new or has moved, reads the files it changes against the default branch. A branch's home is the section that owns most of those files (shared files and files no section owns are left out). A tie, or no owned file, leaves it not placed, and the Overview's "Branches not placed" lists it with why. Each answer is kept in the data folder (`branches.json`) by head commit, so a Sync compares only branches that moved. Branches the cap leaves unread are counted on screen and read on a later Sync. The read costs no GraphQL points: one REST call for the default branch, one per hundred branches, and at most the cap in compare calls.
 
 `planningSections`: a list of section ids. A PR that changes only documentation (every file under `docs/` or ending `.md`) counts as build work only in these sections. Elsewhere a documentation-only PR does not tick the build step.
 
