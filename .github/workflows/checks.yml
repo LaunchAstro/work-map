@@ -42,7 +42,17 @@ jobs:
           git -C "$tool_dir" fetch -q --depth 1 "$CODE_FACTORY_URL" "$CODE_FACTORY_COMMIT"
           git -C "$tool_dir" checkout -q FETCH_HEAD
           tool="$tool_dir/orchestration/repo-map.mjs"
-          unowned=$(git ls-files -z | xargs -0 node "$tool" which | awk -F'\t' '$2 == "unowned" { print $1 }')
+          set -o pipefail
+          git ls-files -z > "$RUNNER_TEMP/files.z"
+          # The tool's own exit counts: xargs fails when any run of it fails.
+          xargs -0 node "$tool" which < "$RUNNER_TEMP/files.z" > "$RUNNER_TEMP/owners.tsv"
+          files=$(tr -cd '\000' < "$RUNNER_TEMP/files.z" | wc -c)
+          answered=$(wc -l < "$RUNNER_TEMP/owners.tsv")
+          if [ "$files" -ne "$answered" ]; then
+            echo "repo-map which answered for $answered of $files tracked files"
+            exit 1
+          fi
+          unowned=$(awk -F'\t' '$2 == "unowned" { print $1 }' "$RUNNER_TEMP/owners.tsv")
           if [ -n "$unowned" ]; then
             echo "These files belong to no section in docs/map/sections.json:"
             echo "$unowned"
