@@ -31,5 +31,23 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm format:check
+      - name: Section map owns every file, and connections match the code
+        env:
+          # Code Factory's public repo-map tool, pinned to a commit on its main.
+          CODE_FACTORY_URL: https://github.com/LaunchAstro/code-factory.git
+          CODE_FACTORY_COMMIT: 31fdb1f5f0d1c948d6e60b2c5029ae60e5216135
+        run: |
+          tool_dir="$RUNNER_TEMP/code-factory"
+          git init -q "$tool_dir"
+          git -C "$tool_dir" fetch -q --depth 1 "$CODE_FACTORY_URL" "$CODE_FACTORY_COMMIT"
+          git -C "$tool_dir" checkout -q FETCH_HEAD
+          tool="$tool_dir/orchestration/repo-map.mjs"
+          unowned=$(git ls-files -z | xargs -0 node "$tool" which | awk -F'\t' '$2 == "unowned" { print $1 }')
+          if [ -n "$unowned" ]; then
+            echo "These files belong to no section in docs/map/sections.json:"
+            echo "$unowned"
+            exit 1
+          fi
+          node "$tool" connections --check
       - run: pnpm test
       - run: pnpm build
