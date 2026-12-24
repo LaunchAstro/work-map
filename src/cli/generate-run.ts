@@ -94,7 +94,13 @@ const { values, positionals } = parseArgs({
 });
 const data = resolve(values.data);
 if (!values.project) throw new Error('Pass --project CONFIG or set WORK_MAP_PROJECT');
-const { project, root: repoRoot } = readProject(values.project, values['repo-root']);
+const {
+  project,
+  root: repoRoot,
+  securityGrades,
+  warnings: settingsWarnings,
+} = readProject(values.project, values['repo-root']);
+for (const warning of settingsWarnings) console.error(`Warning: ${warning}`);
 mkdirSync(data, { recursive: true });
 const syncMarker = join(data, 'sync-pending.json');
 /**
@@ -363,7 +369,14 @@ function prepareSnapshot(
       ...(project.progress ? { progressBasis: project.progress.basis } : {}),
       ...(ticketProgress ? { ticketProgress } : {}),
       ...(ticketProgress && classificationEnabled(project)
-        ? { ticketClassification: classifyTickets(ticketProgress, workCache.issues, project) }
+        ? {
+            ticketClassification: classifyTickets(
+              ticketProgress,
+              workCache.issues,
+              project,
+              securityGrades,
+            ),
+          }
         : {}),
     },
     work,

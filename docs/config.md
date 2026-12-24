@@ -6,16 +6,17 @@ This page lists every file the work map reads to draw a project, and every field
 
 A project keeps its config in its own roadmap repository. Each running map also has a data folder on the machine that runs it. The data folder holds what the collectors write, plus two optional files you add by hand.
 
-| File                           | Lives in           | Needed | What it holds                                                                       |
-| ------------------------------ | ------------------ | ------ | ----------------------------------------------------------------------------------- |
-| `project.json`                 | roadmap repository | yes    | Repositories, file names, labels and optional features.                             |
-| diagram (`files.flow`)         | roadmap repository | yes    | Stages, section cards and the wires between them.                                   |
-| audit (`files.audit`)          | roadmap repository | yes    | Weighted build units and how far each one is built. May be empty.                   |
-| units table (`files.plan`)     | roadmap repository | yes    | A Markdown table of units and the ticket IDs in each. May be empty.                 |
-| PR mapping (`files.mapping`)   | roadmap repository | no     | Hand-approved placements for merged PRs and switch-on issues.                       |
-| section map (`files.sections`) | roadmap repository | no     | Which source paths each section owns, and which map issues belong to which section. |
-| `maps.json`                    | data folder        | no     | Tabs that link several local maps.                                                  |
-| `versions.config.json`         | data folder        | no     | Public sites whose served build is compared with the product repository.            |
+| File                           | Lives in              | Needed | What it holds                                                                         |
+| ------------------------------ | --------------------- | ------ | ------------------------------------------------------------------------------------- |
+| `project.json`                 | roadmap repository    | yes    | Repositories, file names, labels and optional features.                               |
+| diagram (`files.flow`)         | roadmap repository    | yes    | Stages, section cards and the wires between them.                                     |
+| audit (`files.audit`)          | roadmap repository    | yes    | Weighted build units and how far each one is built. May be empty.                     |
+| units table (`files.plan`)     | roadmap repository    | yes    | A Markdown table of units and the ticket IDs in each. May be empty.                   |
+| PR mapping (`files.mapping`)   | roadmap repository    | no     | Hand-approved placements for merged PRs and switch-on issues.                         |
+| section map (`files.sections`) | roadmap repository    | no     | Which source paths each section owns, and which map issues belong to which section.   |
+| `security-grades.json`         | beside `project.json` | no     | Private grades of security tickets. See [security-grades.json](#security-gradesjson). |
+| `maps.json`                    | data folder           | no     | Tabs that link several local maps.                                                    |
+| `versions.config.json`         | data folder           | no     | Public sites whose served build is compared with the product repository.              |
 
 The collectors take `--project` (the path to `project.json`), `--repo-root` and `--data`. Every path inside `project.json` is resolved against `--repo-root`. Without `--repo-root`, paths are resolved against the folder that holds `project.json`. The data folder defaults to `.data` in the tool's own folder.
 
@@ -32,6 +33,20 @@ examples/demo/roadmap/
 ```
 
 Kettle counts tickets, so its audit, units table and mapping are empty. A project can start the same way and add weighted units later.
+
+## security-grades.json
+
+Optional, and private: keep it out of any public repository. It sits in the same folder as `project.json` and grades security tickets, which carry no public grade label:
+
+```json
+{
+  "grades": {
+    "Owner/repo#12": { "grade": "major", "place": "src/sign-in", "reason": "One line on why." }
+  }
+}
+```
+
+`grade` is `major` or `minor`; `place` (a file or folder in the repository) and `reason` are required and stay in the file: the map shows neither. A grade applies only to a ticket with one of `progress.securityLabels` and no severity label, and counts in its section's major or minor bug totals like any other grade. An invalid file is reported as a warning in the collector's log and grades nothing; the map still draws.
 
 ## project.json
 

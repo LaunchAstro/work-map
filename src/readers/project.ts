@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { dirname, isAbsolute, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { classificationEnabled } from '../core/ticket-classification.ts';
 import { matches, typeLists } from '../core/ticket-progress.ts';
@@ -302,10 +302,58 @@ export interface Project {
     | undefined;
   readonly dependencies: { from: string; to: string; label: string }[];
 }
+export type SecurityGrades = Readonly<Record<string, 'major' | 'minor'>>;
 export interface ProjectContext {
   readonly project: Project;
   readonly root: string;
   readonly config: string;
+  /** Security tickets' private grades by key, from `security-grades.json` beside the settings file. */
+  readonly securityGrades: SecurityGrades;
+  /** Problems with optional settings files, each ignored rather than stopping the collector. */
+  readonly warnings: readonly string[];
+}
+/** The private grades of security tickets, which carry no public grade label. */
+export const SECURITY_GRADES_FILE = 'security-grades.json';
+const SecurityGradesSchema = z.strictObject({
+  grades: z.record(
+    z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#[1-9]\d*$/),
+    z.strictObject({
+      grade: z.enum(['major', 'minor']),
+      place: z.string().trim().min(1),
+      reason: z.string().trim().min(1),
+    }),
+  ),
+});
+/**
+ * Reads `security-grades.json` from the settings folder. Absent, it grades nothing; invalid, it grades
+ * nothing and says so. Only each grade leaves here: `place` and `reason` stay in the file.
+ */
+export function readSecurityGrades(config: string): {
+  grades: SecurityGrades;
+  warning: string | null;
+} {
+  const path = join(dirname(resolve(config)), SECURITY_GRADES_FILE);
+  let text: string;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { grades: {}, warning: null };
+    return { grades: {}, warning: `${SECURITY_GRADES_FILE} could not be read, so it was ignored` };
+  }
+  let parsed: z.infer<typeof SecurityGradesSchema>;
+  try {
+    parsed = SecurityGradesSchema.parse(JSON.parse(text));
+  } catch {
+    // The file is private: the warning names no ticket and quotes nothing from it.
+    return {
+      grades: {},
+      warning: `${SECURITY_GRADES_FILE} is not valid, so it was ignored: each entry needs grade (major or minor), place and reason`,
+    };
+  }
+  return {
+    grades: Object.fromEntries(Object.entries(parsed.grades).map(([key, e]) => [key, e.grade])),
+    warning: null,
+  };
 }
 /** The diagram's section ids, or undefined when the flow file cannot be read. */
 function flowSections(path: string): Set<string> | undefined {
@@ -375,9 +423,12 @@ export function readProject(config: string, root?: string): ProjectContext {
     if (!project.repos.includes(repository))
       throw new Error(`Spec document repository is not configured: ${repository}`);
   }
+  const security = readSecurityGrades(file);
   return {
     project,
     root: resolve(root ?? dirname(file)),
     config: file,
+    securityGrades: security.grades,
+    warnings: security.warning ? [security.warning] : [],
   };
 }
