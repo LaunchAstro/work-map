@@ -10,6 +10,7 @@ import { closedAside } from './absorption.ts';
 import { sectionKey, type UnitScore, type UnitScores } from './unit-scores.ts';
 
 export interface ProgressTicket {
+  readonly labels?: readonly string[] | undefined;
   readonly key: string;
   readonly title: string;
   readonly url: string;
@@ -54,6 +55,7 @@ export interface Absorption {
   readonly note: string | null;
 }
 const TicketSchema: z.ZodType<ProgressTicket> = z.strictObject({
+  labels: z.array(z.string()).optional(),
   key: z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#[1-9]\d*$/),
   title: z.string(),
   url: z.url().refine((url) => /^https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/[1-9]\d*$/.test(url)),
@@ -135,10 +137,48 @@ export interface BugCounts {
   readonly totals: TicketCounts;
 }
 type Kind = 'work' | 'bug' | 'question';
-const matches = (labels: readonly string[], patterns: readonly string[] = []): boolean =>
+export const matches = (labels: readonly string[], patterns: readonly string[] = []): boolean =>
   labels.some((label) =>
     patterns.some((p) => (p.endsWith('*') ? label.startsWith(p.slice(0, -1)) : label === p)),
   );
+type TicketCountSettings = Extract<NonNullable<Project['progress']>, { basis: 'ticket-count' }>;
+/** The private type lists, keyed by issue: feature, other, bug, major bug, minor bug. */
+export const typeLists = (settings: TicketCountSettings): (readonly string[])[] => [
+  settings.featureIssues ?? [],
+  settings.otherIssues ?? [],
+  settings.bugIssues ?? [],
+  settings.majorBugIssues ?? [],
+  settings.minorBugIssues ?? [],
+];
+export type PrivateType = 'feature' | 'other' | 'bug' | 'major' | 'minor';
+/**
+ * A ticket's type from the private lists, or undefined when its own labels already type it or no list
+ * names it. GitHub labels win: a bug, skip, feature or other label leaves the lists out.
+ */
+export function privateType(
+  settings: TicketCountSettings,
+  key: string,
+  labels: readonly string[],
+): PrivateType | undefined {
+  if (
+    [settings.bugLabels, settings.skipLabels, settings.featureLabels, settings.otherLabels].some(
+      (rule) => matches(labels, rule),
+    )
+  )
+    return undefined;
+  const [feature, other, bug, major, minor] = typeLists(settings);
+  return feature!.includes(key)
+    ? 'feature'
+    : other!.includes(key)
+      ? 'other'
+      : major!.includes(key)
+        ? 'major'
+        : minor!.includes(key)
+          ? 'minor'
+          : bug!.includes(key)
+            ? 'bug'
+            : undefined;
+}
 type Status = 'done' | 'open' | 'dropped' | 'unknown';
 const plainStatus = (state: string | null, stateReason: string | null | undefined): Status =>
   state === null || state === 'OPEN'
@@ -315,6 +355,7 @@ function sectionShares(
 const named = <T>(table: Readonly<Record<string, T>> | undefined, name: string): T | undefined =>
   table && Object.hasOwn(table, name) ? table[name] : undefined;
 export function buildTicketProgress(input: {
+  historical?: ReadonlySet<string>;
   project: Project;
   nodes: readonly Pick<NodeView, 'id' | 'units'>[];
   plan: Plan;
@@ -408,11 +449,15 @@ export function buildTicketProgress(input: {
     return parent ? { section: parent.section, mapping: `${key} parent: ${parent.mapping}` } : null;
   };
   const census = (key: string): WorkIssue | undefined =>
-    input.project.repos.includes(key.split('#')[0] ?? '') ? input.issues[key] : undefined;
+    !input.historical?.has(key) && input.project.repos.includes(key.split('#')[0] ?? '')
+      ? input.issues[key]
+      : undefined;
   const unsettled = new Set<string>();
   const aside = (issue: WorkIssue): Pick<ProgressTicket, 'absorbedInto' | 'follows'> => {
     const chain = followChain(issue, census);
-    if (!chain.settled) unsettled.add(issue.key);
+    // Keep the original absorption edge for the browser's independent chain check.
+    if (!chain.settled || (chain.follows && input.historical?.has(chain.follows.parent)))
+      unsettled.add(issue.key);
     return { absorbedInto: issue.absorbedInto ?? null, follows: chain.follows };
   };
   const kind = new Map<string, Kind>();
@@ -425,7 +470,11 @@ export function buildTicketProgress(input: {
           ? 'bug'
           : matches(issue.labels, settings.skipLabels)
             ? 'question'
-            : 'work',
+            : ['bug', 'major', 'minor'].includes(
+                  privateType(settings, issue.key, issue.labels) ?? '',
+                )
+              ? 'bug'
+              : 'work',
       );
       const explicit = resolve(issue.key);
       const chain = closedAside(issue.state, issue.stateReason) ? aside(issue) : undefined;
@@ -510,6 +559,8 @@ export function buildTicketProgress(input: {
   const unitOf = (t: ProgressTicket): string | null =>
     (unitPattern && unitPattern.exec(input.issues[t.follows?.parent ?? t.key]?.title ?? '')?.[1]) ||
     null;
+  // Resolve overrides and closing PRs against the whole inventory before splitting weights.
+  // A transfer changes ownership, never the shares of the remaining cards.
   const placedAll = byMaps.map(placeUnmapped);
   const shareable = new Set(
     placedAll.filter((t) => kind.get(t.key) === 'work' && statusOf(t) !== 'dropped'),
@@ -546,8 +597,14 @@ export function buildTicketProgress(input: {
       ? { ...t, share: shareOf(t) }
       : bySection.has(t)
         ? { ...t, share: bySection.get(t)! }
-        : t;
-  const all = placedAll.map(withShare);
+        : input.historical &&
+            t.section &&
+            sections.has(t.section) &&
+            kind.get(t.key) === 'bug' &&
+            input.issues[t.key]?.contextComplete
+          ? { ...t, labels: input.issues[t.key]!.labels }
+          : t;
+  const all = placedAll.filter((t) => !input.historical?.has(t.key)).map(withShare);
   const skipped = all.filter((t) => kind.get(t.key) === 'question');
   const tickets = all.filter((t) => kind.get(t.key) !== 'question');
   const unplaced = tickets.filter(
@@ -594,7 +651,9 @@ export function buildTicketProgress(input: {
         : missing.length
           ? 'Ticket mappings incomplete'
           : pendingSections.length
-            ? `Issue labels incomplete in ${pendingSections.join(', ')}`
+            ? unsettled.size && input.historical
+              ? `Issue context or absorption pending in ${pendingSections.join(', ')}`
+              : `Issue labels incomplete in ${pendingSections.join(', ')}`
             : null),
     byNode: perSection(mapped),
     totals: ticketCounts(mapped, allCurrent),

@@ -49,6 +49,9 @@ interface Item {
   updatedAt: string;
   /** Labels on an issue or PR; above 100, GitHub sends the first 100 and the full count. */
   labels?: number;
+  /** An issue's parent and blockers, by number in the same repository. */
+  parent?: number | undefined;
+  blockedBy?: number[] | undefined;
 }
 const t0 = Date.parse('2026-10-19T00:00:00.000Z');
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -99,6 +102,47 @@ function fakeGithub(items: Item[], remaining = 5000) {
         },
       });
     }
+    const ref = (n: number) => {
+      const i = items.find((x) => x.repo === repo && x.number === n);
+      return {
+        number: n,
+        title: i?.title ?? `#${n}`,
+        url: link(repo ?? '', n, 'Issue'),
+        state: i?.state === 'CLOSED_ISSUE' ? 'CLOSED' : 'OPEN',
+        repository: { nameWithOwner: repo },
+      };
+    };
+    const relations = (i: Item) => ({
+      parent: i.parent === undefined ? null : ref(i.parent),
+      blockedBy: { totalCount: i.blockedBy?.length ?? 0, nodes: (i.blockedBy ?? []).map(ref) },
+    });
+    if (query.includes('orderBy:{field:CREATED_AT')) {
+      // The relationship sweep: every issue's parent and blockers, oldest first, 100 a page.
+      log.push(`${repo}:links`);
+      const offset = Number(args.find((a) => a.startsWith('cursor='))?.slice(7) ?? 0);
+      const all = items
+        .filter((i) => i.repo === repo && i.kind === 'Issue')
+        .toSorted((a, b) => a.number - b.number);
+      const more = offset + 100 < all.length;
+      return JSON.stringify({
+        data: {
+          rateLimit: { cost: 1, remaining },
+          repository: {
+            issues: {
+              pageInfo: { hasNextPage: more, endCursor: more ? String(offset + 100) : null },
+              nodes: all
+                .slice(offset, offset + 100)
+                .map((i) =>
+                  Object.assign(
+                    { number: i.number, repository: { nameWithOwner: repo } },
+                    relations(i),
+                  ),
+                ),
+            },
+          },
+        },
+      });
+    }
     const state = /pullRequests\(states:(\w+)/.exec(query)?.[1];
     log.push(`${repo}:${state ?? 'issues'}`);
     // Pages hold 25 PRs or 100 issues, as the reader asks.
@@ -138,9 +182,9 @@ function fakeGithub(items: Item[], remaining = 5000) {
             updatedAt: i.updatedAt,
             closedAt: i.state === 'CLOSED_ISSUE' ? i.updatedAt : null,
             repository: { nameWithOwner: i.repo },
-            parent: null,
             labels: labels(i),
-            blockedBy: { totalCount: 0, nodes: [] },
+            parent: relations(i).parent,
+            blockedBy: relations(i).blockedBy,
             duplicateOf: null,
             comments: { totalCount: 0, nodes: [] },
           },
@@ -216,10 +260,10 @@ describe.each(projects)('changed-only card reads (%s)', (_, project) => {
     expect(first.cache.complete).toBe(true);
   });
 
-  it('an unchanged Sync makes one probe and no repository reads, and keeps every card value', async () => {
+  it('an unchanged Sync makes one probe and one relationship sweep a repository, and keeps every card value', async () => {
     const first = await read(project, seed, emptyWorkCache('demo'), t0);
     const second = await read(project, seed, first.cache, t0 + 2 * 3_600_000);
-    expect(second.log).toEqual(['rate_limit', 'probe']);
+    expect(second.log).toEqual(['rate_limit', 'probe', 'Acme/app:links', 'Acme/other:links']);
     expect(second.cache.issues).toEqual(first.cache.issues);
     expect(second.cache.prs).toEqual(first.cache.prs);
     expect(second.cache.mergedPrs).toEqual(first.cache.mergedPrs);
@@ -241,7 +285,14 @@ describe.each(projects)('changed-only card reads (%s)', (_, project) => {
       updatedAt: iso(t0 + 60_000),
     });
     const next = await read(project, changed, first.cache, t0 + 120_000);
-    expect(next.log).toEqual(['rate_limit', 'probe', 'Acme/other:MERGED', 'Acme/other:OPEN']);
+    expect(next.log).toEqual([
+      'rate_limit',
+      'probe',
+      'Acme/app:links',
+      'Acme/other:links',
+      'Acme/other:MERGED',
+      'Acme/other:OPEN',
+    ]);
     expect(next.cache.prs.map((p) => p.key).toSorted()).toEqual(['Acme/app#2', 'Acme/other#5']);
     expect(next.cache.mergedPrs?.find((p) => p.key === 'Acme/other#4')?.title).toBe(
       'O4 merged again',
@@ -257,12 +308,50 @@ describe.each(projects)('changed-only card reads (%s)', (_, project) => {
     );
   });
 
+  it('a parent or blocker added without moving updatedAt still reaches the cards, as a fresh read sees it', async () => {
+    const first = await read(project, seed, emptyWorkCache('demo'), t0);
+    const linked = structuredClone(seed);
+    linked.push({
+      repo: 'Acme/app',
+      number: 6,
+      kind: 'Issue',
+      state: 'CLOSED_ISSUE',
+      title: 'A6',
+      updatedAt: iso(t0 + 30_000),
+    });
+    const withSix = await read(project, linked, first.cache, t0 + 60_000);
+    // GitHub keeps updatedAt when a sub-issue or blocked-by link is added, so the probe sees nothing.
+    linked[0] = { ...linked[0]!, parent: 6, blockedBy: [6] };
+    const next = await read(project, linked, withSix.cache, t0 + 120_000);
+    expect(next.log.filter((l) => l.endsWith(':links'))).toEqual([
+      'Acme/app:links',
+      'Acme/other:links',
+    ]);
+    expect(next.cache.issues['Acme/app#1']?.parent).toBe('Acme/app#6');
+    expect(next.cache.issues['Acme/app#1']?.blockedBy.map((b) => [b.key, b.state])).toEqual([
+      ['Acme/app#6', 'CLOSED'],
+    ]);
+    const full = await read(project, linked, emptyWorkCache('demo'), t0 + 120_000, 'all');
+    expect(next.cache.issues).toEqual(full.cache.issues);
+    // A link removed later is dropped the same way.
+    linked[0] = { ...linked[0]!, parent: undefined, blockedBy: [] };
+    const removed = await read(project, linked, next.cache, t0 + 180_000);
+    expect(removed.cache.issues['Acme/app#1']?.parent).toBeNull();
+    expect(removed.cache.issues['Acme/app#1']?.blockedBy).toEqual([]);
+  });
+
   it('a changed issue re-reads only that repository’s issues', async () => {
     const first = await read(project, seed, emptyWorkCache('demo'), t0);
     const changed = structuredClone(seed);
     changed[0] = { ...changed[0]!, state: 'CLOSED_ISSUE', updatedAt: iso(t0 + 60_000) };
     const next = await read(project, changed, first.cache, t0 + 120_000);
-    expect(next.log).toEqual(['rate_limit', 'probe', 'Acme/app:issues']);
+    expect(next.log).toEqual([
+      'rate_limit',
+      'probe',
+      'Acme/app:issues',
+      'Acme/app:links',
+      'Acme/other:links',
+    ]);
     expect(next.cache.issues['Acme/app#1']?.state).toBe('CLOSED');
   });
 
@@ -308,7 +397,7 @@ describe.each(projects)('one item cut short (%s)', (_, project) => {
     const first = await read(project, long, emptyWorkCache('demo'), t0);
     expect(first.log.filter((l) => l === 'Acme/app:MERGED')).toHaveLength(3);
     const second = await read(project, long, first.cache, t0 + 2 * 3_600_000);
-    expect(second.log).toEqual(['rate_limit', 'probe']);
+    expect(second.log).toEqual(['rate_limit', 'probe', 'Acme/app:links', 'Acme/other:links']);
     expect(first.cache).toMatchObject({ complete: true, error: null, truncated: true });
     // The PR itself still says its labels were cut short.
     expect(first.cache.mergedPrs?.find((p) => p.key === 'Acme/app#107')?.labelsComplete).toBe(
@@ -326,7 +415,7 @@ describe.each(projects)('one item cut short (%s)', (_, project) => {
     const { truncated: _truncated, ...today } = first.cache;
     expect(today).not.toHaveProperty('truncated');
     const second = await read(project, seed, today, t0 + 3_600_000);
-    expect(second.log).toEqual(['rate_limit', 'probe']);
+    expect(second.log).toEqual(['rate_limit', 'probe', 'Acme/app:links', 'Acme/other:links']);
     expect(second.cache).toMatchObject({ complete: true, error: null, truncated: false });
     // Today's truncated cache (complete false) gets one full read, then builds on it.
     const cut = await read(project, long, emptyWorkCache('demo'), t0);
@@ -336,7 +425,7 @@ describe.each(projects)('one item cut short (%s)', (_, project) => {
     expect(full.log).not.toContain('probe');
     expect(full.cache).toMatchObject({ complete: true, error: null, truncated: true });
     const after = await read(project, long, full.cache, t0 + 2 * 3_600_000);
-    expect(after.log).toEqual(['rate_limit', 'probe']);
+    expect(after.log).toEqual(['rate_limit', 'probe', 'Acme/app:links', 'Acme/other:links']);
   });
 });
 
@@ -392,6 +481,8 @@ describe.each(projects)('post-merge and daily reads (%s)', (_, project) => {
       'rate_limit',
       'probe',
       'Acme/app:issues',
+      'Acme/app:links',
+      'Acme/other:links',
       'Acme/app:MERGED',
       'Acme/app:OPEN',
       'Acme/app:CLOSED',
@@ -402,11 +493,11 @@ describe.each(projects)('post-merge and daily reads (%s)', (_, project) => {
     expect(first.cache.allReadAt).toBe(iso(t0));
     const day = await read(project, seed, first.cache, t0 + 86_400_000);
     expect(day.log).not.toContain('probe');
-    expect(day.log.filter((l) => l.startsWith('Acme/'))).toHaveLength(8);
+    expect(day.log.filter((l) => l.startsWith('Acme/'))).toHaveLength(10);
     expect(day.cache.allReadAt).toBe(iso(t0 + 86_400_000));
     expect(day.cache.issues).toEqual(first.cache.issues);
     const next = await read(project, seed, day.cache, t0 + 86_400_000 + 60_000);
-    expect(next.log).toEqual(['rate_limit', 'probe']);
+    expect(next.log).toEqual(['rate_limit', 'probe', 'Acme/app:links', 'Acme/other:links']);
   });
 });
 

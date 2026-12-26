@@ -23,6 +23,7 @@ const issueLink = z.object({
   repository: repoNode,
 });
 const IssueSchema = issueLink.extend({
+  id: z.string().optional(),
   body: z.string().nullable(),
   stateReason: z.string().nullable().optional(),
   updatedAt: z.string(),
@@ -102,6 +103,26 @@ const PrSchema = z.object({
   files: FilesSchema.optional(),
 });
 const pageInfo = z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() });
+/**
+ * An issue's parent and blockers only. GitHub keeps an issue's updatedAt when a sub-issue or blocked-by link
+ * is added or removed, or when a blocker closes, so an updated-since read misses those edits.
+ */
+const RelationsSchema = z.object({
+  number: z.number(),
+  repository: repoNode,
+  parent: issueLink.nullable(),
+  blockedBy: z.object({ totalCount: z.number(), nodes: z.array(issueLink) }),
+});
+const RelationsAnswer = z.object({
+  data: z.object({
+    rateLimit: z.object({ remaining: z.number() }),
+    repository: z.object({
+      issues: z.object({ pageInfo, nodes: z.array(RelationsSchema) }),
+    }),
+  }),
+});
+/** One point a page of 100 (101 nodes: 100 issues and their blocker lists). */
+const RELATIONS_QUERY = `query($owner:String!,$name:String!,$cursor:String) { rateLimit { cost remaining } repository(owner:$owner,name:$name) { issues(first:100,after:$cursor,orderBy:{field:CREATED_AT,direction:ASC}) { pageInfo { hasNextPage endCursor } nodes { number repository { nameWithOwner } parent { number title url state repository { nameWithOwner } } blockedBy(first:100) { totalCount nodes { number title url state repository { nameWithOwner } } } } } } }`;
 const Answer = z.object({
   data: z.object({
     rateLimit: z.object({ remaining: z.number() }),
@@ -205,6 +226,7 @@ function workIssue(i: z.infer<typeof IssueSchema>): WorkIssue {
   });
   return {
     key,
+    ...(i.id ? { nodeId: i.id } : {}),
     title: i.title,
     body: i.body ?? '',
     url: i.url,
@@ -428,6 +450,7 @@ export async function probeChanges(input: {
 }
 
 export async function refreshWork(input: {
+  verifyTransfers?: boolean;
   project: Project;
   cache: WorkCache;
   run: (args: readonly string[]) => Promise<string>;
@@ -446,10 +469,13 @@ export async function refreshWork(input: {
    * last read, Sync names the product repository: GitHub's search index can lag the merge by seconds, its direct reads do not.
    */
   alwaysRead?: readonly string[];
+  /** Pages read so far, after each GitHub page. */
+  progress?: (pages: number) => void;
 }): Promise<WorkCache> {
-  const { project, run, now } = input;
+  const { project, now } = input;
   const floor = Math.max(MIN_FLOOR, input.floor ?? MIN_FLOOR);
   const old = input.cache.project === project.id ? input.cache : emptyWorkCache(project.id);
+  const issueFields = input.verifyTransfers ? 'id ' + ISSUE_FIELDS : ISSUE_FIELDS;
   const ticketCount = project.progress?.basis === 'ticket-count';
   // A changed-only read needs a complete earlier read of every repository to build on.
   const marked = (repository: string): boolean =>
@@ -493,6 +519,11 @@ export async function refreshWork(input: {
   let ledgerComplete = true;
   let censusFinished = false;
   let pages = 0;
+  const pageRun = async (args: readonly string[]): Promise<string> => {
+    const out = await input.run(args);
+    if (args[1] === 'graphql') input.progress?.(pages);
+    return out;
+  };
   try {
     const limits = z
       .object({
@@ -501,7 +532,7 @@ export async function refreshWork(input: {
           graphql: z.object({ remaining: z.number() }),
         }),
       })
-      .parse(JSON.parse(await run(['api', 'rate_limit'])));
+      .parse(JSON.parse(await pageRun(['api', 'rate_limit'])));
     let remaining = Math.min(limits.resources.core.remaining, limits.resources.graphql.remaining);
     if (remaining < floor) throw new Error(`GitHub reserve reached (${remaining} left)`);
     // #242: what changed since the oldest repository mark, less the usual overlap for search-index lag.
@@ -512,7 +543,13 @@ export async function refreshWork(input: {
     if (changedOnly && !backstop) {
       const since =
         Math.min(...project.repos.map((r) => Date.parse(old.reposThrough?.[r] ?? ''))) - OVERLAP_MS;
-      const probe = await probeChanges({ repos: project.repos, since, run, remaining, floor });
+      const probe = await probeChanges({
+        repos: project.repos,
+        since,
+        run: pageRun,
+        remaining,
+        floor,
+      });
       remaining = probe.remaining;
       changes =
         probe.changes ??
@@ -533,6 +570,7 @@ export async function refreshWork(input: {
       !changes || !!changes.get(repository)?.issues;
     const readsPrs = (repository: string, state: 'OPEN' | 'MERGED' | 'CLOSED'): boolean =>
       !changes || !!changes.get(repository)?.states.has(state);
+    const incrementalIssues: string[] = [];
     for (const repository of project.repos) {
       const [owner = '', name = ''] = repository.split('/');
       let cursor: string | null = null;
@@ -541,7 +579,12 @@ export async function refreshWork(input: {
       const census = old.issueCensus?.repositories?.[repository];
       const fullAt = Date.parse(census?.fullAt ?? '');
       const issueThrough = Date.parse(census?.through ?? '');
+      // An updated-since query cannot prove absence or detect a reused repository.
+      // Recheck both inventories on Sync only. About three points per 100 issues.
+      const verify =
+        input.verifyTransfers && [project.roadmapRepo, project.productRepo].includes(repository);
       const incrementalCensus =
+        !verify &&
         old.issueCensus?.complete &&
         Number.isFinite(fullAt) &&
         Number.isFinite(issueThrough) &&
@@ -565,12 +608,13 @@ export async function refreshWork(input: {
       if (ticketCount && since === null)
         for (const key of Object.keys(issues))
           if (key.startsWith(`${repository}#`)) delete issues[key];
+      if (since !== null) incrementalIssues.push(repository);
       // #242: an incremental read of issues the probe saw no change in would find nothing; skip it.
       if (since !== null && !readsIssues(repository)) done = true;
       while (!done) {
         if (++pages > 300) throw new Error('GitHub collection page limit reached');
         if (remaining < floor) throw new Error(`GitHub reserve reached (${remaining} left)`);
-        const query = `query($owner:String!,$name:String!,$cursor:String) { rateLimit { cost remaining } repository(owner:$owner,name:$name) { issues(first:100,after:$cursor,orderBy:{field:UPDATED_AT,direction:DESC}) { pageInfo { hasNextPage endCursor } nodes { ${ISSUE_FIELDS} } } } }`;
+        const query = `query($owner:String!,$name:String!,$cursor:String) { rateLimit { cost remaining } repository(owner:$owner,name:$name) { issues(first:100,after:$cursor,orderBy:{field:UPDATED_AT,direction:DESC}) { pageInfo { hasNextPage endCursor } nodes { ${issueFields} } } } }`;
         const args = [
           'api',
           'graphql',
@@ -583,7 +627,7 @@ export async function refreshWork(input: {
         ];
         if (cursor) args.push('-f', `cursor=${cursor}`);
         // oxlint-disable-next-line no-await-in-loop -- pagination needs the preceding cursor and remaining budget
-        const answer = Answer.parse(JSON.parse(await run(args))).data;
+        const answer = Answer.parse(JSON.parse(await pageRun(args))).data;
         remaining = answer.rateLimit.remaining;
         const page = answer.repository.issues;
         if (!page) throw new Error('GitHub answered no issues');
@@ -593,6 +637,8 @@ export async function refreshWork(input: {
             break;
           }
           const key = keyOf(i);
+          if (verify && (issues[key] || i.repository.nameWithOwner !== repository))
+            throw new Error('Conflicting issue census');
           issues[key] = workIssue(i);
         }
         if (
@@ -610,7 +656,57 @@ export async function refreshWork(input: {
           ticketCount && incrementalCensus ? new Date(fullAt).toISOString() : now.toISOString(),
       };
     }
-    censusFinished = true;
+    // A repository read only since its last mark gets its parent and blocker links again in full:
+    // their edits do not move updatedAt. About one point per 100 issues.
+    for (const repository of incrementalIssues) {
+      const [owner = '', name = ''] = repository.split('/');
+      let cursor: string | null = null;
+      for (;;) {
+        if (++pages > 300) throw new Error('GitHub collection page limit reached');
+        if (remaining < floor) throw new Error(`GitHub reserve reached (${remaining} left)`);
+        const args = [
+          'api',
+          'graphql',
+          '-f',
+          `query=${RELATIONS_QUERY}`,
+          '-f',
+          `owner=${owner}`,
+          '-f',
+          `name=${name}`,
+        ];
+        if (cursor) args.push('-f', `cursor=${cursor}`);
+        // oxlint-disable-next-line no-await-in-loop -- pagination needs the preceding cursor and remaining budget
+        const answer = RelationsAnswer.parse(JSON.parse(await pageRun(args))).data;
+        remaining = answer.rateLimit.remaining;
+        const page = answer.repository.issues;
+        for (const r of page.nodes) {
+          const key = keyOf({ number: r.number, repository: r.repository } as z.infer<
+            typeof issueLink
+          >);
+          const cached = issues[key];
+          if (!cached) continue;
+          issues[key] = {
+            ...cached,
+            parent: r.parent ? keyOf(r.parent) : null,
+            blockedBy: r.blockedBy.nodes.map((d) => ({
+              key: keyOf(d),
+              title: d.title,
+              url: d.url,
+              state: d.state,
+            })),
+            contextComplete:
+              cached.contextComplete !== false &&
+              r.blockedBy.totalCount === r.blockedBy.nodes.length,
+          };
+        }
+        if (!page.pageInfo.hasNextPage) break;
+        if (!page.pageInfo.endCursor || page.pageInfo.endCursor === cursor)
+          throw new Error('GitHub issue pagination did not advance');
+        cursor = page.pageInfo.endCursor;
+      }
+    }
+    // An opted-in read commits the census and PR evidence together.
+    censusFinished = !input.verifyTransfers;
     for (const repository of project.repos) {
       const [owner = '', name = ''] = repository.split('/');
       let cursor: string | null = null;
@@ -663,7 +759,7 @@ export async function refreshWork(input: {
           ];
           if (cursor) args.push('-f', `cursor=${cursor}`);
           // oxlint-disable-next-line no-await-in-loop -- pagination needs its cursor and current reserve
-          const answer = Answer.parse(JSON.parse(await run(args))).data;
+          const answer = Answer.parse(JSON.parse(await pageRun(args))).data;
           remaining = answer.rateLimit.remaining;
           const page = answer.repository.pullRequests;
           if (!page) throw new Error(`GitHub answered no ${state.toLowerCase()} PRs`);
@@ -724,10 +820,10 @@ export async function refreshWork(input: {
       if (++pages > 300 || remaining < floor)
         throw new Error('Spec membership read reserve reached');
       const [owner = '', name = ''] = repository.split('/');
-      const query = `query($owner:String!,$name:String!) { rateLimit { cost remaining } repository(owner:$owner,name:$name) { member: issue(number:${number}) { ${ISSUE_FIELDS} } } }`;
+      const query = `query($owner:String!,$name:String!) { rateLimit { cost remaining } repository(owner:$owner,name:$name) { member: issue(number:${number}) { ${issueFields} } } }`;
       const raw = JSON.parse(
         // oxlint-disable-next-line no-await-in-loop -- each read checks the remaining reserve
-        await run([
+        await pageRun([
           'api',
           'graphql',
           '-f',
@@ -791,7 +887,7 @@ export async function refreshWork(input: {
           .parse(
             JSON.parse(
               // oxlint-disable-next-line no-await-in-loop -- each read spends the reserve the last one reported
-              await run([
+              await pageRun([
                 'api',
                 'graphql',
                 '-f',
@@ -851,7 +947,7 @@ export async function refreshWork(input: {
           .parse(
             JSON.parse(
               // oxlint-disable-next-line no-await-in-loop -- each batch spends the reserve the last one reported
-              await run([
+              await pageRun([
                 'api',
                 'graphql',
                 '-f',
@@ -907,7 +1003,14 @@ export async function refreshWork(input: {
       lastScope: {
         at: now.toISOString(),
         scope: changes ? 'changed' : 'all',
-        reread: changes ? [...changes.keys()] : [...project.repos],
+        reread: changes
+          ? [
+              ...new Set([
+                ...changes.keys(),
+                ...(input.verifyTransfers ? [project.roadmapRepo, project.productRepo] : []),
+              ]),
+            ]
+          : [...project.repos],
       },
     };
   } catch (e) {

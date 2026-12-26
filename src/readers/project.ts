@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { z } from 'zod';
+import { classificationEnabled } from '../core/ticket-classification.ts';
+import { matches, typeLists } from '../core/ticket-progress.ts';
 import { SpecMembershipSchema, type SpecMembership } from '../core/spec-progress.ts';
 import { isLocale, isTimeZone } from '../core/time.ts';
 
@@ -47,6 +49,7 @@ const recheckSchema = z.strictObject({
   confidence: z.number().min(0).max(1).default(0.6),
   deepCalls: z.number().int().min(1).max(200).default(40),
 });
+const issueKeys = z.array(z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#[1-9]\d*$/));
 const ProjectSchema: z.ZodType<Project> = z.object({
   version: z.literal(1),
   id: z.string().min(1),
@@ -134,6 +137,16 @@ const ProjectSchema: z.ZodType<Project> = z.object({
           .record(z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#[1-9]\d*$/), z.string().min(1))
           .optional(),
         bugLabels: z.array(z.string().min(1)).optional(),
+        featureUnits: z.array(z.string().min(1)).optional(),
+        featureIssues: issueKeys.optional(),
+        bugIssues: issueKeys.optional(),
+        majorBugIssues: issueKeys.optional(),
+        minorBugIssues: issueKeys.optional(),
+        otherIssues: issueKeys.optional(),
+        otherLabels: z.array(z.string().min(1)).optional(),
+        minorBugLabels: z.array(z.string().min(1)).optional(),
+        majorBugLabels: z.array(z.string().min(1)).optional(),
+        featureLabels: z.array(z.string().min(1)).optional(),
         skipLabels: z.array(z.string().min(1)).optional(),
         notPlaced: z.literal('sections').optional(),
         placement: z
@@ -214,6 +227,22 @@ export interface Project {
         readonly issues?: Readonly<Record<string, string>> | undefined;
         /** Labels of bugs found by checks: counted in Bugs, never in Progress. `x*` matches a prefix. */
         readonly bugLabels?: readonly string[] | undefined;
+        readonly featureUnits?: readonly string[] | undefined;
+        /** Reviewed feature tickets, keyed by repository and issue number. */
+        readonly featureIssues?: readonly string[] | undefined;
+        /**
+         * Reviewed bug tickets by key: `bugIssues` with no grade, or graded major or minor. Each makes
+         * an issue a bug card unless a bug, skip, feature or other label already types it.
+         */
+        readonly bugIssues?: readonly string[] | undefined;
+        readonly majorBugIssues?: readonly string[] | undefined;
+        readonly minorBugIssues?: readonly string[] | undefined;
+        /** Reviewed tickets that are neither feature nor bug (chores, research, duplicates), by key. */
+        readonly otherIssues?: readonly string[] | undefined;
+        readonly otherLabels?: readonly string[] | undefined;
+        readonly minorBugLabels?: readonly string[] | undefined;
+        readonly majorBugLabels?: readonly string[] | undefined;
+        readonly featureLabels?: readonly string[] | undefined;
         /** Labels of question cards (grilling, research, prototype): counted nowhere. */
         readonly skipLabels?: readonly string[] | undefined;
         /**
@@ -276,11 +305,28 @@ export function readProject(config: string, root?: string): ProjectContext {
   const project = ProjectSchema.parse(JSON.parse(readFileSync(file, 'utf8')));
   if (project.progress?.basis === 'ticket-count') {
     const progress = project.progress;
+    if (classificationEnabled(project)) {
+      if (!progress.bugLabels?.length)
+        throw new Error('Feature and severity settings require non-empty bugLabels');
+      // A trailing wildcard in a severity rule must itself be covered by a bug prefix.
+      for (const rule of [...(progress.majorBugLabels ?? []), ...(progress.minorBugLabels ?? [])])
+        if (!matches([rule], progress.bugLabels))
+          throw new Error(`Severity rule ${rule} is not covered by bugLabels`);
+    }
+    const typed = new Set<string>();
+    for (const list of typeLists(progress))
+      for (const key of new Set(list)) {
+        if (typed.has(key)) throw new Error(`Ticket ${key} is in more than one type list`);
+        typed.add(key);
+      }
     if (progress.recheck && progress.unitAudit)
       throw new Error('A map with a unit audit sets re-checks under unitAudit.recheck');
     for (const repository of [
       ...Object.keys(progress.repositories),
       ...Object.keys(progress.issues ?? {}).map((key) => key.split('#')[0] ?? ''),
+      ...typeLists(progress)
+        .flat()
+        .map((key) => key.split('#')[0] ?? ''),
       ...Object.keys(progress.placement ?? {}),
     ])
       if (!project.repos.includes(repository))

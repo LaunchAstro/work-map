@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { AgentsSnapshot, Snapshot } from '../core/contract.ts';
 import type { VersionsSnapshot } from '../core/versions.ts';
 import { runSync, type SyncUi } from './sync-run.ts';
+import { mapPath } from './map-path.ts';
 
 export type { SyncUi } from './sync-run.ts';
 
@@ -41,6 +42,13 @@ export function useSync(
           snapshot: snap.refresh,
           agents: agents.refresh,
           versions: versions.refresh,
+          progress: async () => {
+            const response = await fetch(mapPath('/data/sync-progress.json', search), {
+              cache: 'no-store',
+              credentials: 'omit',
+            });
+            return response.ok ? ((await response.json()) as unknown) : null;
+          },
         },
         progress: setSyncState,
         live: () => owner.live,

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { FeatureMeters } from './FeatureMeters.tsx';
+import { featureWords, bugWords, type FeatureSummary } from './feature-summary.ts';
 import type { ReactNode } from 'react';
 import type { NodeView } from '../core/contract.ts';
 import type { CardAgents } from '../core/seat-gauge.ts';
@@ -6,6 +8,7 @@ import { ticketProgressCurrent, type TicketProgress } from '../core/ticket-progr
 import type { SectionWork } from '../core/work.ts';
 import { Bar, type TipControls } from './Bar.tsx';
 import type { BarModel } from './bar-models.ts';
+import type { outcome } from './outcomes.ts';
 import { meters } from './meters.ts';
 import { cardTone } from './interactions.ts';
 import { AgentPills } from './SeatGauge.tsx';
@@ -14,6 +17,7 @@ import { scoredLine } from './words.ts';
 
 export function Meters(
   props: TipControls & {
+    readonly hidden?: boolean;
     readonly id: string;
     readonly progress: BarModel;
     readonly tickets: BarModel | null;
@@ -22,6 +26,7 @@ export function Meters(
     readonly progressTitle?: string | undefined;
   },
 ): ReactNode {
+  if (props.hidden) return null;
   return (
     <>
       <div className="progress-meter">
@@ -64,6 +69,8 @@ function WorkingIcon(): ReactNode {
 export function Box(
   props: TipControls & {
     readonly n: NodeView;
+    readonly features?: FeatureSummary | undefined;
+    readonly evidence?: ReturnType<typeof outcome>;
     readonly stage: number;
     readonly agents: CardAgents;
     readonly open: boolean;
@@ -80,14 +87,15 @@ export function Box(
     readonly lastMerge?: number | null | undefined;
   },
 ): ReactNode {
-  const { n, work } = props;
+  const { n, work, evidence } = props;
   // A working Seat Gauge session placed on this card is building.
   const phases = new Set<PlanningStep>(
     props.agents.open.some((row) => row.source.status === 'working') ? ['build'] : [],
   );
   const externalBlockers = work?.blockers.filter((b) => b.section !== n.id) ?? [];
   const ticketCounts = props.tickets?.byNode[n.id];
-  const scored = props.tickets ? scoredLine(ticketCounts?.tickets) : null;
+  const scored =
+    props.features === undefined && props.tickets ? scoredLine(ticketCounts?.tickets) : null;
   const ticketsCurrent =
     !!props.tickets && ticketProgressCurrent(props.tickets, props.now, props.ticketFailed);
   const shown = meters({
@@ -102,20 +110,34 @@ export function Box(
     <div
       className="node"
       data-progress={
-        props.tickets
-          ? cardTone(work, ticketsCurrent ? (ticketCounts ?? null) : null)
-          : cardTone(work)
+        evidence
+          ? 'unknown'
+          : props.features !== undefined
+            ? !props.features || props.features.unknown || !props.features.total
+              ? 'unknown'
+              : props.features.completed || work?.openPrs.length
+                ? 'started'
+                : 'unstarted'
+            : props.tickets
+              ? cardTone(work, ticketsCurrent ? (ticketCounts ?? null) : null)
+              : cardTone(work)
       }
       data-related={props.related ? 'yes' : 'no'}
       data-inspected={props.inspected ? 'yes' : 'no'}
-      data-build={work?.state ?? 'planned'}
+      data-build={evidence ? undefined : (work?.state ?? 'planned')}
       data-open={props.open ? 'yes' : 'no'}
       id={`n-${n.id}`}
       style={{ gridColumn: props.stage, gridRow: n.row + 1 }}
       role="button"
       tabIndex={0}
       aria-expanded={props.open}
-      aria-label={`${n.title}, open details`}
+      aria-label={
+        evidence
+          ? [`${n.title}, open details`, n.text, ...evidence.lines, evidence.bugs].join(', ')
+          : props.features === undefined
+            ? `${n.title}, open details`
+            : `${n.title}, open details. Features ${featureWords(props.features)}. Open bugs ${bugWords(props.features)}`
+      }
       onPointerEnter={props.enter}
       onPointerLeave={props.leave}
       onClick={() => props.activate('pointer')}
@@ -128,23 +150,39 @@ export function Box(
       }}
     >
       <h3>{n.title}</h3>
-      {scored ? (
+      {scored && !evidence ? (
         <div className="score-line" title={scored.title}>
           {scored.label}
         </div>
       ) : null}
+      {evidence && (
+        <div className="outcomes">
+          <div title={n.text}>{n.text}</div>
+          {evidence.lines.map((line) => (
+            <div key={line} title={line}>
+              {line}
+            </div>
+          ))}
+          <strong>{evidence.bugs}</strong>
+        </div>
+      )}
       <div className="node-meters">
-        <Meters
-          id={`section:${n.id}`}
-          progress={shown.progress}
-          tickets={shown.tickets}
-          review={shown.review}
-          momentum={shown.momentum}
-          progressTitle={props.tickets ? shown.progress.segments[0]?.words : work?.scope.reason}
-          tip={props.tip}
-          showTip={props.showTip}
-          hideTip={props.hideTip}
-        />
+        {props.features !== undefined && !evidence ? (
+          <FeatureMeters counts={props.features} />
+        ) : (
+          <Meters
+            hidden={!!evidence}
+            id={`section:${n.id}`}
+            progress={shown.progress}
+            tickets={shown.tickets}
+            review={shown.review}
+            momentum={shown.momentum}
+            progressTitle={props.tickets ? shown.progress.segments[0]?.words : work?.scope.reason}
+            tip={props.tip}
+            showTip={props.showTip}
+            hideTip={props.hideTip}
+          />
+        )}
       </div>
       <AgentPills agents={props.agents} />
       <div className="node-footer">
@@ -160,7 +198,7 @@ export function Box(
             label={externalBlockers.length === 1 ? 'blocker' : 'blockers'}
             title="Open blockers outside this section; full details include within-section dependencies"
           />
-          {shown.bugs ? (
+          {!evidence && props.features === undefined && shown.bugs ? (
             <Count
               className="open-bugs"
               value={shown.bugs.open}

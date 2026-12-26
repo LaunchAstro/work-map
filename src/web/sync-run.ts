@@ -8,6 +8,7 @@ import { ticketCountMap } from '../core/ticket-progress.ts';
 import type { VersionsSnapshot } from '../core/versions.ts';
 import { mapPath } from './map-path.ts';
 import { ticketSyncOutcome } from './ticket-sync.ts';
+import { syncProgressMessage } from '../core/sync-progress.ts';
 
 export type SyncUi =
   | { state: 'idle' }
@@ -19,6 +20,8 @@ export interface SyncSources {
   readonly snapshot: () => Promise<Snapshot>;
   readonly agents: () => Promise<AgentsSnapshot>;
   readonly versions: () => Promise<VersionsSnapshot>;
+  /** The collector's progress file, read while the Sync request is open. */
+  readonly progress?: (() => Promise<unknown>) | undefined;
 }
 
 /** Whether the browser's site versions are as new as this completed Sync says they must be. */
@@ -37,7 +40,8 @@ function versionsCurrent(
     return false;
   return (
     !error &&
-    sites.every((site) => site.state === 'current') &&
+    // A sandbox on another build is only a note.
+    sites.every((site) => site.state === 'current' || site.role === 'sandbox') &&
     !(sites.length > 0 && Date.parse(checkedAt) < Date.parse(result.snapshotAt) - 60_000)
   );
 }
@@ -53,17 +57,44 @@ export async function runSync(input: {
   readonly progress: (state: SyncUi) => void;
   readonly live?: (() => boolean) | undefined;
   readonly now?: (() => number) | undefined;
+  /** How often the progress file is read while the Sync runs. */
+  readonly pollMs?: number | undefined;
 }): Promise<SyncUi | null> {
   const live = input.live ?? (() => true);
   const now = input.now ?? Date.now;
-  const syncRequestedAt = new Date(now()).toISOString();
+  const requestedAt = now();
+  const syncRequestedAt = new Date(requestedAt).toISOString();
   input.progress({ state: 'busy', message: 'Reading GitHub and round context…' });
-  try {
-    const response = await input.fetcher(mapPath('/sync', input.search), {
-      method: 'POST',
-      credentials: 'omit',
-      headers: { 'X-Work-Map-Sync': '1', 'Content-Type': 'application/json' },
+  // A first full read takes minutes: show the collector's own progress until the request answers.
+  let open = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let wake: (() => void) | undefined;
+  const readProgress = input.sources.progress;
+  const poll = async (read: () => Promise<unknown>): Promise<void> => {
+    await new Promise<void>((resolve) => {
+      wake = resolve;
+      timer = setTimeout(resolve, input.pollMs ?? 2_000);
     });
+    if (!open) return;
+    const message = syncProgressMessage(await read().catch(() => null), requestedAt, now());
+    if (open && message && live()) input.progress({ state: 'busy', message });
+    if (open) await poll(read);
+  };
+  if (readProgress) void poll(readProgress).catch(() => {});
+  try {
+    let response: Response;
+    try {
+      response = await input.fetcher(mapPath('/sync', input.search), {
+        method: 'POST',
+        credentials: 'omit',
+        headers: { 'X-Work-Map-Sync': '1', 'Content-Type': 'application/json' },
+      });
+    } finally {
+      // Stop polling now: the map is read straight away, and `open` keeps a late progress read off the line.
+      open = false;
+      clearTimeout(timer);
+      wake?.();
+    }
     if (!response.ok) throw new Error('Sync request failed');
     const parsed = SyncResultSchema.safeParse(await response.json().catch(() => null));
     if (!parsed.success) throw new Error('Sync response unavailable');
@@ -114,24 +145,30 @@ export async function runSync(input: {
       Date.parse(agentsRead.value.generatedAt) < Date.parse(result.agentsAt)
     )
       throw new Error('Updated data is still pending');
-    const versionWarning =
-      serverWarnings.length || !versionsCurrent(result, versionRead[0])
+    // Say which site differs and why; a sandbox difference is a plain note.
+    const versionWarning = serverWarnings.length
+      ? serverWarnings.map((warning) => ` · ${warning} (warning)`).join('')
+      : !versionsCurrent(result, versionRead[0])
         ? ' · site versions pending (warning)'
         : '';
+    const versionNote = (result.notes ?? []).map((note) => ` · note: ${note}`).join('');
+    const gaps = snapshotRead.value.mapGaps;
     const readWarning =
-      snapshotRead.value.mapGaps && !snapshotRead.value.mapGaps.complete
-        ? ' · map gaps pending'
+      gaps && !gaps.complete
+        ? gaps.prsExpected > 0 && gaps.prsRead < gaps.prsExpected
+          ? ` · map gaps ${gaps.prsRead.toLocaleString('en-AU')} of ${gaps.prsExpected.toLocaleString('en-AU')} PRs read; Sync again to continue`
+          : ' · map gaps pending'
         : '';
     if (ticketCountMap(snapshotRead.value)) {
       const outcome = ticketSyncOutcome(snapshotRead.value, null, syncRequestedAt, now());
       return {
         state: outcome.status === 'complete' && !readWarning ? 'complete' : 'incomplete',
-        message: `${outcome.message}${readWarning}${versionWarning} · Seat Gauge checked separately`,
+        message: `${outcome.message}${readWarning}${versionWarning}${versionNote} · Seat Gauge checked separately`,
       };
     }
     return {
       state: readWarning ? 'incomplete' : 'complete',
-      message: `GitHub up to date${readWarning}${versionWarning} · Seat Gauge checked separately`,
+      message: `GitHub up to date${readWarning}${versionWarning}${versionNote} · Seat Gauge checked separately`,
     };
   } catch (error) {
     return { state: 'failed', message: error instanceof Error ? error.message : 'Sync failed' };

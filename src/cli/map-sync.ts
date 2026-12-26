@@ -11,7 +11,7 @@ import type { IncomingMessage } from 'node:http';
 import { join } from 'node:path';
 import { SNAPSHOT_SCHEMA, AGENTS_SCHEMA } from '../core/contract.ts';
 import type { SyncResult } from '../core/sync.ts';
-import { currentVersions } from '../core/versions.ts';
+import { currentVersions, siteVersionFindings } from '../core/versions.ts';
 
 export type SyncSettings = {
   app: string;
@@ -45,18 +45,24 @@ export function isLocalSyncRequest(
     (req.headers['content-length'] === undefined || req.headers['content-length'] === '0')
   );
 }
+/**
+ * How long the Sync button's GitHub read may run. A first full read takes about eight minutes and its map gaps
+ * several more; the collector gets the stop time and fits its map-gap read inside it.
+ */
+export const SYNC_DEADLINE_MS: number = 25 * 60_000;
 export async function runCollector(
   mode: 'github' | 'agents',
   settings: SyncSettings,
-  deadline = 300_000,
+  deadline: number = mode === 'github' ? SYNC_DEADLINE_MS : 300_000,
 ): Promise<void> {
+  const stopAt = new Date(Date.now() + deadline).toISOString();
   const child = spawn(
     settings.node,
     [
       join(settings.app, 'src/cli/generate.ts'),
       mode,
       // #242: the Sync button reads the cards that changed too; the timer alone reads only the merge panel.
-      ...(mode === 'github' ? ['--sync'] : []),
+      ...(mode === 'github' ? ['--sync', '--stop-at', stopAt] : []),
       '--project',
       settings.project,
       '--repo-root',
@@ -153,17 +159,17 @@ export function syncEvidence(
     (!intentionallyPending && (herdr['ok'] !== true || herdr['error']))
   )
     reasons.push('Lane read is incomplete');
-  if (
-    versionsRequired &&
-    (!v ||
-      !writtenSince(v.checkedAt, githubStart) ||
-      v.error ||
-      v.sites.length === 0 ||
-      v.sites.some((site) => site.state !== 'current'))
-  )
-    // #206: a site version fault is its own warning; it no longer makes the whole Sync incomplete.
-    warnings.push('Site version read is incomplete');
-  const warned = warnings.length ? { warnings } : {};
+  const notes: string[] = [];
+  if (versionsRequired) {
+    // #206: site versions are warnings or notes; they never make the whole Sync incomplete.
+    const found = siteVersionFindings(v, githubStart);
+    warnings.push(...found.warnings);
+    notes.push(...found.notes);
+  }
+  const warned = {
+    ...(warnings.length ? { warnings } : {}),
+    ...(notes.length ? { notes } : {}),
+  };
   return reasons.length
     ? { status: 'incomplete', reasons, versionsRequired, ...warned }
     : {

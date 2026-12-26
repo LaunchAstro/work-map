@@ -2,6 +2,7 @@
 //
 // The header: map links, freshness, ticket inventory, site versions, Seat Gauge, the loading bay,
 // the camera and display controls, and Sync.
+import { featureSummary } from './feature-summary.ts';
 import { useRef, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import type { AgentsSnapshot, Snapshot } from '../core/contract.ts';
 import type { MapLink } from '../core/map-links.ts';
@@ -99,11 +100,22 @@ export function Header({
             {snapFailed ? ' · refresh failed' : ''}
             {s?.work?.error ? ' · planning refresh incomplete' : ''}
           </span>
-          {tickets ? <AllTickets tickets={tickets} failed={snapFailed !== null} now={now} /> : null}
+          {tickets && !s?.ticketClassification ? (
+            <AllTickets tickets={tickets} failed={snapFailed !== null} now={now} />
+          ) : null}
         </div>
         <div className="header-actions">
           {tickets ? (
-            <TicketInventory tickets={tickets} failed={snapFailed !== null} now={now} />
+            <TicketInventory
+              features={
+                s?.ticketClassification
+                  ? featureSummary(s, null, now, snapFailed !== null)
+                  : undefined
+              }
+              tickets={tickets}
+              failed={snapFailed !== null}
+              now={now}
+            />
           ) : null}
           <SeatGauge report={seatGauge} />
           {s?.loadingBay ? (

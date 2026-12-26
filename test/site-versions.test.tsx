@@ -71,3 +71,32 @@ it('marks a failed browser read stale', async () => {
   expect(text).toContain('Merge distance pending');
   expect(text).toContain('Stale');
 });
+
+it('a sandbox on another build is marked as the sandbox and does not make the card pending', async () => {
+  const withSandbox: VersionsSnapshot = {
+    ...data,
+    sites: [
+      { ...data.sites[0]!, role: 'live', merges: 0 },
+      {
+        name: 'Example sandbox',
+        role: 'sandbox',
+        origin: 'https://sandbox.example.com',
+        buildUrl: 'https://sandbox.example.com/build.json',
+        state: 'pending',
+        build: 'c'.repeat(12),
+        sha: 'c'.repeat(40),
+        merges: null,
+        reason: 'Served revision is not an ancestor of main',
+        lastKnown: null,
+      },
+    ],
+  };
+  await act(async () =>
+    root.render(createElement(SiteVersions, { data: withSandbox, failed: false })),
+  );
+  await act(async () => host.querySelector<HTMLButtonElement>('.header-button')!.click());
+  const text = host.querySelector('.callout')!.textContent!;
+  expect(text).toContain('Example sandbox (sandbox)');
+  expect(text).toContain('Verified');
+  expect(text).not.toContain('Pending');
+});

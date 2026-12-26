@@ -2,6 +2,8 @@
 //
 // The overview strip under the header: merge progress or project scope, the merge summary, and the
 // placement counts (PRs not placed and map gaps, or tickets, PRs and files not placed apart).
+import { FeatureMeters } from './FeatureMeters.tsx';
+import { featureSummary } from './feature-summary.ts';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import type { PrView, Snapshot } from '../core/contract.ts';
 import { currentMapGapReport } from '../core/map-gaps.ts';
@@ -9,6 +11,7 @@ import { ticketProgressCurrent, type TicketProgress } from '../core/ticket-progr
 import { clockHours, mergeAxis, mergeHours, type MergeHour } from './activity.ts';
 import { Bar, tipHandlers, type Tip, type TipControls } from './Bar.tsx';
 import type { BarModel } from './bar-models.ts';
+import { hasOutcomes, reports } from './outcomes.ts';
 import { lastMergeAt, meters } from './meters.ts';
 import { githubMetricsCurrent, githubMetricsShown } from './github-freshness.ts';
 import { shortStamp, stoppedAgo } from './words.ts';
@@ -210,46 +213,77 @@ export function Overview({
         </button>
       </div>
       <div className="overview-panel">
-        {statsTab === 'scope' ? (
-          <div className="overall-meters">
-            <ProjectBar
-              label={shown.progress.label}
-              id="project:progress"
-              model={shown.progress}
-              tip={tip}
-              showTip={showTip}
-              hideTip={hideTip}
-            />
-            {shown.tickets ? (
-              <ProjectBar
-                label="Tickets"
-                id="project:tickets"
-                model={shown.tickets}
-                tip={tip}
-                showTip={showTip}
-                hideTip={hideTip}
-              />
-            ) : null}
-            <ProjectBar
-              label="Review"
-              id="project:review"
-              model={shown.review}
-              tip={tip}
-              showTip={showTip}
-              hideTip={hideTip}
-            />
-            {shown.momentum || shown.bugs ? (
-              <div className="momentum">
-                {[
-                  shown.momentum,
-                  shown.bugs
-                    ? `${shown.bugs.open} open ${shown.bugs.open === 1 ? 'bug' : 'bugs'} · ${shown.bugs.fixed} completed`
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
+        {statsTab === 'scope' && hasOutcomes(s) ? (
+          <div>
+            {s.totals.days > 0 && (
+              <div className="scope-caption">
+                Estimated build{' '}
+                <span className="scope-estimate">{Math.round(s.totals.estimate.pct)}% · </span>
+                {s.totals.days} planned days · {s.totals.estimate.at ?? s.sources.audit.asAt}
               </div>
-            ) : null}
+            )}
+            <strong>{reports(s, null, now, snapFailed !== null).title}</strong>
+            <div className="scope-caption">
+              Issue census · {shortStamp(tickets?.at)}. Open a section for feature evidence,
+              blockers and checks. Ticket counts track work.
+            </div>
+          </div>
+        ) : statsTab === 'scope' ? (
+          <div className="overall-meters">
+            {s.ticketClassification ? (
+              <>
+                <span className="feature-note">
+                  Percentages appear only when classification is complete. Closed untyped tickets do
+                  not count as completed features.
+                </span>
+                <FeatureMeters counts={featureSummary(s, null, now, snapFailed !== null)} />
+                <span className="momentum">
+                  {tickets?.at ? 'Checked ' + shortStamp(tickets.at) : 'Issue census pending'}
+                </span>
+              </>
+            ) : (
+              <>
+                {' '}
+                <ProjectBar
+                  label={shown.progress.label}
+                  id="project:progress"
+                  model={shown.progress}
+                  tip={tip}
+                  showTip={showTip}
+                  hideTip={hideTip}
+                />
+                {shown.tickets ? (
+                  <ProjectBar
+                    label="Tickets"
+                    id="project:tickets"
+                    model={shown.tickets}
+                    tip={tip}
+                    showTip={showTip}
+                    hideTip={hideTip}
+                  />
+                ) : null}
+                <ProjectBar
+                  label="Review"
+                  id="project:review"
+                  model={shown.review}
+                  tip={tip}
+                  showTip={showTip}
+                  hideTip={hideTip}
+                />
+                {shown.momentum || shown.bugs ? (
+                  <div className="momentum">
+                    {[
+                      shown.momentum,
+                      shown.bugs
+                        ? `${shown.bugs.open} open ${shown.bugs.open === 1 ? 'bug' : 'bugs'} · ${shown.bugs.fixed} completed`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>
+                ) : null}
+              </>
+            )}
           </div>
         ) : metricsShown ? (
           <>

@@ -8,6 +8,7 @@ import {
   isLocalSyncRequest,
   isLocalReadRequest,
   runCollector,
+  SYNC_DEADLINE_MS,
   syncEvidence,
 } from '../src/cli/map-sync.ts';
 import { SyncResultSchema } from '../src/core/sync.ts';
@@ -25,6 +26,25 @@ const snapshot = {
 };
 const agents = { schema: 'work-map-agents/2', lanes: [], generatedAt: at, herdr: { ok: true } };
 
+/** One site row of a versions read. */
+const site = (
+  name: string,
+  role: 'live' | 'sandbox' | undefined,
+  sha: string,
+  merges: number | null,
+  reason = '',
+) => ({
+  name,
+  origin: `https://${name}`,
+  buildUrl: `https://${name}/build.json`,
+  ...(role ? { role } : {}),
+  state: merges === null ? 'pending' : 'current',
+  build: sha.slice(0, 12),
+  sha,
+  merges,
+  reason,
+  lastKnown: null,
+});
 describe('manual data sync', () => {
   it('rejects foreign, parameterised, body-carrying and unmarked requests', () => {
     const req = {
@@ -177,11 +197,87 @@ describe('manual data sync', () => {
       // #206: a site version fault is a warning beside a complete Sync, never a reason for incomplete.
       const result = await sync.run();
       expect(result).toMatchObject({ status: 'complete', versionsRequired: kind !== 'disabled' });
+      // The warning names what is wrong instead of saying the read is incomplete.
       expect(result.warnings).toEqual(
-        kind === 'current' || kind === 'disabled' ? undefined : ['Site version read is incomplete'],
+        {
+          missing: ['Site versions could not be read'],
+          malformed: ['Site versions could not be read'],
+          pending: ['Demo (live) version is pending'],
+          old: ['Site versions were not read in this Sync'],
+          current: undefined,
+          disabled: undefined,
+        }[kind],
       );
     },
   );
+  it('gives a Sync collector a long bounded deadline and passes its stop time on, so a first full read fits one press', async () => {
+    const app = mkdtempSync(join(tmpdir(), 'map-sync-stop-'));
+    const { mkdirSync, readFileSync } = await import('node:fs');
+    mkdirSync(join(app, 'src/cli'), { recursive: true });
+    const argv = join(app, 'argv.json');
+    writeFileSync(
+      join(app, 'src/cli/generate.ts'),
+      `require('fs').writeFileSync(${JSON.stringify(argv)}, JSON.stringify(process.argv.slice(2)));`,
+    );
+    // A first full read takes about eight minutes, map gaps more: the old five-minute cut-off stopped it.
+    expect(SYNC_DEADLINE_MS).toBeGreaterThanOrEqual(20 * 60_000);
+    expect(SYNC_DEADLINE_MS).toBeLessThanOrEqual(30 * 60_000);
+    const before = Date.now();
+    await runCollector('github', {
+      app,
+      data: app,
+      project: 'fixed',
+      roadmap: 'fixed',
+      node: process.execPath,
+    });
+    const args = JSON.parse(readFileSync(argv, 'utf8')) as string[];
+    expect(args.slice(0, 2)).toEqual(['github', '--sync']);
+    const stopAt = Date.parse(args[args.indexOf('--stop-at') + 1] ?? '');
+    expect(stopAt).toBeGreaterThanOrEqual(before + SYNC_DEADLINE_MS);
+    expect(stopAt).toBeLessThanOrEqual(Date.now() + SYNC_DEADLINE_MS);
+  });
+  describe('the live site is judged, a sandbox only noted', () => {
+    const main = 'a'.repeat(40);
+    const old = 'b'.repeat(40);
+    const evidence = (sites: unknown[]) =>
+      syncEvidence(snapshot, agents, now, now, {
+        required: true,
+        value: {
+          schema: 'work-map-versions/1',
+          repo: 'Demo/product',
+          checkedAt: at,
+          main,
+          sites,
+        },
+      });
+    const offMain = 'Served revision is not an ancestor of main';
+    it('a sandbox on a build off main is a plain note on a complete Sync, never a warning', () => {
+      const result = evidence([
+        site('shop.example.com', 'live', main, 0),
+        site('sandbox.example.com', 'sandbox', old, null, offMain),
+      ]);
+      expect(result).toMatchObject({ status: 'complete' });
+      expect(result.warnings).toBeUndefined();
+      expect(result.notes).toEqual([
+        'sandbox.example.com (sandbox) runs a build that is not on main (bbbbbbbb)',
+      ]);
+    });
+    it('the live site off main is named with the reason', () => {
+      const result = evidence([
+        site('shop.example.com', 'live', old, null, offMain),
+        site('sandbox.example.com', 'sandbox', main, 0),
+      ]);
+      expect(result).toMatchObject({ status: 'complete' });
+      expect(result.warnings).toEqual([
+        'shop.example.com (live) runs a build that is not on main (bbbbbbbb)',
+      ]);
+      expect(result.notes).toBeUndefined();
+    });
+    it('the live site behind main says by how many merged PRs; a site with no role counts as live', () => {
+      const result = evidence([site('shop.example.com', undefined, main, 3)]);
+      expect(result.warnings).toEqual(['shop.example.com (live) is 3 merged PRs behind main']);
+    });
+  });
   it('times out an owned child group including a resistant descendant before allowing another run', async () => {
     const app = mkdtempSync(join(tmpdir(), 'map-sync-child-'));
     const { mkdirSync, existsSync } = await import('node:fs');

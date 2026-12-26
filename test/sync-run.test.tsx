@@ -81,6 +81,194 @@ const complete = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+describe('a long Sync shows its progress and says when it continues', () => {
+  it('polls the collector progress while the Sync request is open', async () => {
+    const seen: SyncUi[] = [];
+    let release: (() => void) | undefined;
+    const fetcher: typeof fetch = () =>
+      new Promise((resolve) => {
+        release = () => resolve(new Response(JSON.stringify(complete())));
+      });
+    const steps = [
+      { step: 'cards', done: 37, total: null },
+      { step: 'map-gaps', done: 840, total: 1090 },
+    ];
+    let polls = 0;
+    const final = runSync({
+      fetcher,
+      search: '',
+      sources: {
+        snapshot: async () => ticketSnapshot(),
+        agents: async () => agents,
+        versions: async () => versions,
+        progress: async () => {
+          const step = steps[Math.min(polls++, steps.length - 1)]!;
+          if (polls >= 3) release?.();
+          return {
+            schema: 'work-map-sync-progress/1',
+            startedAt: new Date(started + 500).toISOString(),
+            at: new Date(started + 200_000).toISOString(),
+            ...step,
+          };
+        },
+      },
+      progress: (s) => seen.push(s),
+      // The request goes out at `started`; progress is read 200 s into the collector's run.
+      now: (() => {
+        let calls = 0;
+        return () => (calls++ ? started + 200_000 : started);
+      })(),
+      pollMs: 5,
+    });
+    expect(await final).toMatchObject({ state: 'complete' });
+    const messages = seen.map((s) => ('message' in s ? s.message : ''));
+    expect(messages).toContain('Reading GitHub tickets and PRs: 37 pages · 3 min 20 s');
+    expect(messages).toContain('Reading map gaps: 840 of 1,090 PRs · 3 min 20 s');
+  });
+  it('the map is read again as soon as the Sync answers, not after the next progress read', async () => {
+    let progressReads = 0;
+    const run = runSync({
+      fetcher: async () => new Response(JSON.stringify(complete())),
+      search: '',
+      sources: {
+        snapshot: async () => ticketSnapshot(),
+        agents: async () => agents,
+        versions: async () => versions,
+        progress: async () => {
+          progressReads++;
+          return null;
+        },
+      },
+      progress: () => {},
+      now: (() => {
+        let calls = 0;
+        return () => (calls++ ? started + 10_000 : started);
+      })(),
+      pollMs: 60_000,
+    });
+    const settled = await Promise.race([
+      run,
+      new Promise<'late'>((resolve) => setTimeout(() => resolve('late'), 1_000)),
+    ]);
+    expect(settled).toMatchObject({ state: 'complete' });
+    expect(progressReads).toBe(0);
+  });
+  it('a progress file from an earlier Sync is not shown', async () => {
+    const seen: SyncUi[] = [];
+    let release: (() => void) | undefined;
+    const fetcher: typeof fetch = () =>
+      new Promise((resolve) => {
+        release = () => resolve(new Response(JSON.stringify(complete())));
+      });
+    await runSync({
+      fetcher,
+      search: '',
+      sources: {
+        snapshot: async () => ticketSnapshot(),
+        agents: async () => agents,
+        versions: async () => versions,
+        progress: async () => {
+          release?.();
+          return {
+            schema: 'work-map-sync-progress/1',
+            startedAt: new Date(started - 3_600_000).toISOString(),
+            at: new Date(started - 3_000_000).toISOString(),
+            step: 'map-gaps',
+            done: 1,
+            total: 2,
+          };
+        },
+      },
+      progress: (s) => seen.push(s),
+      now: () => started,
+      pollMs: 5,
+    });
+    expect(seen.map((s) => ('message' in s ? s.message : ''))).not.toContain(
+      'Reading map gaps: 1 of 2 PRs · 0 s',
+    );
+  });
+  it('map gaps cut short by their bound say how far they got and that Sync continues them', async () => {
+    const { final } = await sync(
+      complete(),
+      async () =>
+        ({
+          ...ticketSnapshot(),
+          mapGaps: {
+            schema: 'work-map-gaps/1',
+            repo: 'Demo/product',
+            mapDigest: 'a'.repeat(64),
+            checkedAt: later,
+            at: null,
+            complete: false,
+            reason: 'bound',
+            prsExpected: 1090,
+            prsRead: 840,
+            gapFiles: 0,
+            lastKnown: null,
+          } as unknown as Snapshot['mapGaps'],
+        }) as Snapshot,
+    );
+    expect(final).toMatchObject({ state: 'incomplete' });
+    expect(final && 'message' in final && final.message).toContain(
+      'map gaps 840 of 1,090 PRs read; Sync again to continue',
+    );
+  });
+});
+
+describe('site versions on the Sync line', () => {
+  it('names the live site and the reason, and keeps the Sync complete', async () => {
+    const { final } = await sync(
+      complete({
+        versionsRequired: true,
+        versionsAt: later,
+        warnings: ['shop.example.com (live) runs a build that is not on main (bbbbbbbb)'],
+      }),
+    );
+    expect(final).toMatchObject({ state: 'complete' });
+    const message = final && 'message' in final ? final.message : '';
+    expect(message).toContain(
+      'shop.example.com (live) runs a build that is not on main (bbbbbbbb) (warning)',
+    );
+    expect(message).not.toContain('site versions pending');
+  });
+  it('a sandbox difference is a plain note, and its pending row does not count against the Sync', async () => {
+    const seen: SyncUi[] = [];
+    const final = await runSync({
+      fetcher: reply(
+        complete({
+          versionsRequired: true,
+          versionsAt: later,
+          notes: ['sandbox.example.com (sandbox) runs a build that is not on main (bbbbbbbb)'],
+        }),
+      ),
+      search: '',
+      sources: {
+        snapshot: async () => ticketSnapshot(),
+        agents: async () => agents,
+        versions: async () =>
+          ({
+            checkedAt: later,
+            sites: [
+              { name: 'shop.example.com', role: 'live', state: 'current' },
+              { name: 'sandbox.example.com', role: 'sandbox', state: 'pending' },
+            ],
+          }) as unknown as VersionsSnapshot,
+      },
+      progress: (s) => seen.push(s),
+      now: (() => {
+        let calls = 0;
+        return () => (calls++ ? started + 10_000 : started);
+      })(),
+    });
+    expect(final).toMatchObject({ state: 'complete' });
+    const message = final && 'message' in final ? final.message : '';
+    expect(message).toContain(
+      'note: sandbox.example.com (sandbox) runs a build that is not on main (bbbbbbbb)',
+    );
+    expect(message).not.toContain('warning');
+  });
+});
+
 describe('runSync, a plain function (#181)', () => {
   it('a ticket map completes; any re-check word from an older server is ignored', async () => {
     const { final, seen } = await sync(complete({ recheck: 'started' }));
@@ -92,11 +280,11 @@ describe('runSync, a plain function (#181)', () => {
   });
   it('a site version fault is a warning on a complete Sync, not incomplete (#206)', async () => {
     const { final } = await sync(
-      complete({ versionsRequired: true, warnings: ['Site version read is incomplete'] }),
+      complete({ versionsRequired: true, warnings: ['Site versions could not be read'] }),
     );
     expect(final).toMatchObject({ state: 'complete' });
     expect(final && 'message' in final && final.message).toContain(
-      'site versions pending (warning)',
+      'Site versions could not be read (warning)',
     );
   });
   it('a map without a ticket census completes once GitHub is read, with no audit run', async () => {

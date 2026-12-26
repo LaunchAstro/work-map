@@ -2,7 +2,7 @@
 // #242, #245: the five-minute timer and the post-merge kick read only the merge panel; the cards are read
 // when they never were, or on Sync, and then only what changed.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
@@ -91,7 +91,11 @@ const setMerged = (numbers: number[]): void =>
     }),
   );
 /** One collector run; returns the calls it made and its runs.jsonl line. */
-function collect(...flags: string[]): { calls: string[]; log: Record<string, unknown> } {
+function collect(...flags: string[]): {
+  calls: string[];
+  log: Record<string, unknown>;
+  status: number | null;
+} {
   writeFileSync(calls, '');
   const run = spawnSync(
     process.execPath,
@@ -120,6 +124,7 @@ function collect(...flags: string[]): { calls: string[]; log: Record<string, unk
   expect(run.error).toBeUndefined();
   const lines = readFileSync(join(data, 'runs.jsonl'), 'utf8').trim().split('\n');
   return {
+    status: run.status,
     calls: readFileSync(calls, 'utf8').trim().split('\n').filter(Boolean),
     log: JSON.parse(lines.at(-1)!) as Record<string, unknown>,
   };
@@ -170,6 +175,8 @@ it('a new merge (the post-merge kick) reads only the merge panel; the cards wait
     'rate_limit',
     'probe',
     'cards:other',
+    // The relationship sweep: parent and blocker links, whose edits do not move updatedAt.
+    'cards:other',
     'cards:MERGED',
     'cards:OPEN',
     'cards:CLOSED',
@@ -182,6 +189,57 @@ it('the manual Sync still refreshes the cards, reading only what changed', () =>
   const sync = collect('--sync');
   expect(sync.log).toMatchObject({ scope: 'sync', cardsRead: true });
   // The merges of the last ten minutes fall inside the probe's overlap, so only merged PRs are read again.
-  expect(sync.calls).toEqual(['rate_limit', 'merges', 'rate_limit', 'probe', 'cards:MERGED']);
+  expect(sync.calls).toEqual([
+    'rate_limit',
+    'merges',
+    'rate_limit',
+    'probe',
+    'cards:other',
+    'cards:MERGED',
+  ]);
   expect(Date.parse(workAt())).toBeGreaterThan(Date.parse(before));
+});
+
+it('a Sync leaves its progress for the page: the steps it went through, ending done', () => {
+  collect('--sync');
+  const progress = JSON.parse(readFileSync(join(data, 'sync-progress.json'), 'utf8')) as {
+    schema: string;
+    step: string;
+    startedAt: string;
+  };
+  expect(progress).toMatchObject({ schema: 'work-map-sync-progress/1', step: 'done' });
+  expect(Number.isFinite(Date.parse(progress.startedAt))).toBe(true);
+});
+
+it('after a failed Sync the timer waits, then retries it as a Sync and recovers by itself', () => {
+  const marker = join(data, 'sync-pending.json');
+  // A Sync that failed a minute ago: the timer neither publishes over it nor fails every five minutes.
+  writeFileSync(marker, JSON.stringify({ started: new Date(Date.now() - 60_000).toISOString() }));
+  const waiting = collect();
+  expect(waiting.status).toBe(0);
+  expect(waiting.calls).toEqual([]);
+  expect(existsSync(marker)).toBe(true);
+  // Fifteen minutes on, the timer reads as a Sync does; success clears the mark.
+  writeFileSync(
+    marker,
+    JSON.stringify({ started: new Date(Date.now() - 16 * 60_000).toISOString() }),
+  );
+  const retry = collect();
+  expect(retry.status).toBe(0);
+  expect(retry.log).toMatchObject({ scope: 'sync', cardsRead: true, syncRetry: true });
+  expect(existsSync(marker)).toBe(false);
+  // The timer is itself again.
+  const next = collect();
+  expect(next.log).toMatchObject({ scope: 'timer', cardsRead: false });
+});
+
+it('a timer retry that fails again waits another fifteen minutes from that try', () => {
+  const marker = join(data, 'sync-pending.json');
+  const started = new Date(Date.now() - 60 * 60_000).toISOString();
+  const retriedAt = new Date(Date.now() - 5 * 60_000).toISOString();
+  writeFileSync(marker, JSON.stringify({ started, retriedAt }));
+  const waiting = collect();
+  expect(waiting.calls).toEqual([]);
+  expect(JSON.parse(readFileSync(marker, 'utf8'))).toEqual({ started, retriedAt });
+  rmSync(marker);
 });

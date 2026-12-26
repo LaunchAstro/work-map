@@ -65,7 +65,8 @@ type QueryNode = NonNullable<z.infer<typeof answerSchema>['data']['repository'][
 type FilePage = NonNullable<QueryNode['files']>;
 
 /** Complete PR-file census for the section map's repository, without inference or publication effects.
- * The caller must also bound its read transport; this reader permits at most 45 seconds overall.
+ * The caller must also bound its read transport; this reader permits `budgetMs` overall (45 seconds unless
+ * the Sync gives it longer, so a first census finishes in one press).
  */
 export async function refreshMapGaps(input: {
   readonly map: SectionMapFile;
@@ -76,10 +77,13 @@ export async function refreshMapGaps(input: {
   readonly previousCache?: unknown;
   readonly previousReport?: unknown;
   readonly clock?: () => number;
+  readonly budgetMs?: number;
+  /** PRs read so far and PRs expected, after each batch. */
+  readonly progress?: (read: number, expected: number) => void;
 }): Promise<{ report: MapGapReport; cache: MapGapCache }> {
   const { map, now, run } = input;
   const clock = input.clock ?? Date.now;
-  const deadline = clock() + 45_000;
+  const deadline = clock() + (input.budgetMs ?? 45_000);
   const checkedAt = now.toISOString();
   const mapDigest = createHash('sha256').update(JSON.stringify(map)).digest('hex');
   const priorCache = cacheSchema.safeParse(input.previousCache);
@@ -278,6 +282,7 @@ export async function refreshMapGaps(input: {
         }
         prsRead++;
       }
+      input.progress?.(prsRead, unique.size);
     }
     for (let start = 0; start < toRead.length; start += 100) {
       const batch = toRead.slice(start, start + 100);
@@ -296,6 +301,7 @@ export async function refreshMapGaps(input: {
       }
     }
     if (clock() > deadline) throw new Error('deadline');
+    input.progress?.(prsRead, unique.size);
     const gaps = new Set<string>();
     for (const pr of prs)
       for (const file of entries[pr.key]!.files)

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { featureSummary } from './feature-summary.ts';
 import { useState, type ReactNode } from 'react';
 import type { NodeView, Snapshot } from '../core/contract.ts';
 import {
@@ -6,6 +7,7 @@ import {
   ticketCountMap,
   ticketProgressCurrent,
 } from '../core/ticket-progress.ts';
+import { hasOutcomes } from './outcomes.ts';
 import { Callout, CalloutGroup } from './Callout.tsx';
 import { buildSectionBrief, sectionBriefMarkdown } from './sectionBrief.ts';
 import { DaysLeft, TicketDetails } from './TicketProgress.tsx';
@@ -25,7 +27,37 @@ export function SectionCallout(props: {
 }): ReactNode {
   const [copyFailed, setCopyFailed] = useState(false);
   const { n } = props;
-  const brief = buildSectionBrief(props.snapshot, n, props.snapshotFailed);
+  const brief = buildSectionBrief(
+    props.snapshot,
+    n,
+    props.snapshotFailed || props.ticketFailed,
+    props.now,
+  );
+  const opted = hasOutcomes(props.snapshot);
+  const inventory = (
+    <>
+      {!props.snapshot.ticketClassification &&
+      props.snapshot.ticketProgress &&
+      ticketProgressCurrent(props.snapshot.ticketProgress, props.now, props.ticketFailed) ? (
+        <DaysLeft counts={props.snapshot.ticketProgress.byNode[n.id]} />
+      ) : null}
+      {ticketCountMap(props.snapshot) ? (
+        <TicketDetails
+          features={
+            props.snapshot.ticketClassification
+              ? featureSummary(props.snapshot, [n.id], props.now, props.ticketFailed)
+              : undefined
+          }
+          counts={props.snapshot.ticketProgress?.byNode[n.id]}
+          bugs={props.snapshot.ticketProgress?.bugs?.byNode[n.id]}
+          questions={props.snapshot.ticketProgress?.skipped?.filter((t) => t.section === n.id)}
+          progress={props.snapshot.ticketProgress ?? pendingTicketProgress()}
+          failed={props.ticketFailed}
+          now={props.now}
+        />
+      ) : null}
+    </>
+  );
   return (
     <Callout
       label={`${n.title} details`}
@@ -50,20 +82,7 @@ export function SectionCallout(props: {
       close={props.close}
     >
       <p className="section-context">{n.text}</p>
-      {props.snapshot.ticketProgress &&
-      ticketProgressCurrent(props.snapshot.ticketProgress, props.now, props.ticketFailed) ? (
-        <DaysLeft counts={props.snapshot.ticketProgress.byNode[n.id]} />
-      ) : null}
-      {ticketCountMap(props.snapshot) ? (
-        <TicketDetails
-          counts={props.snapshot.ticketProgress?.byNode[n.id]}
-          bugs={props.snapshot.ticketProgress?.bugs?.byNode[n.id]}
-          questions={props.snapshot.ticketProgress?.skipped?.filter((t) => t.section === n.id)}
-          progress={props.snapshot.ticketProgress ?? pendingTicketProgress()}
-          failed={props.ticketFailed}
-          now={props.now}
-        />
-      ) : null}
+      {opted ? <p>{brief.source[0]}</p> : inventory}
       {copyFailed ? <p role="alert">Couldn’t copy the section context.</p> : null}
       <div className="brief-groups">
         {brief.groups
@@ -72,12 +91,17 @@ export function SectionCallout(props: {
             <CalloutGroup
               key={group.id}
               title={group.title}
-              count={group.rows.length}
+              count={
+                opted &&
+                ['live', 'built', 'tested', 'remaining', 'unknown', 'reports'].includes(group.id)
+                  ? undefined
+                  : group.rows.length
+              }
               open={group.expanded}
             >
               {group.rows.length ? (
-                group.rows.map((row) => (
-                  <div className="brief-row" key={row.key}>
+                group.rows.map((row, position) => (
+                  <div className="brief-row" key={row.key + '-' + position}>
                     <div className="brief-key">{row.key}</div>
                     {row.url ? (
                       <a
@@ -96,8 +120,8 @@ export function SectionCallout(props: {
                     ))}
                     {row.links.length ? (
                       <div className="brief-row-links">
-                        {row.links.map((link) => (
-                          <a key={link.url} href={link.url} target="_blank" rel="noreferrer">
+                        {row.links.map((link, i) => (
+                          <a key={link.url + i} href={link.url} target="_blank" rel="noreferrer">
                             {link.title}
                           </a>
                         ))}
@@ -110,9 +134,10 @@ export function SectionCallout(props: {
               )}
             </CalloutGroup>
           ))}
+        {opted && <CalloutGroup title="Ticket counts and mapping">{inventory}</CalloutGroup>}
         <CalloutGroup title="Sources and status">
-          {brief.source.map((source) => (
-            <p key={source}>{source}</p>
+          {brief.source.map((source, index) => (
+            <p key={index}>{source}</p>
           ))}
         </CalloutGroup>
       </div>

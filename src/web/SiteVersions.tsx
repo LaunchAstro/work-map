@@ -32,7 +32,7 @@ export function SiteVersions({
       button="Site versions"
       label="Served site versions"
       title="Site versions"
-      snapshot={`Checked ${shortStamp(data.checkedAt)} · ${stale ? 'Stale' : !read || data.error || data.sites.some((site) => site.state !== 'current') ? 'Pending' : 'Verified'}`}
+      snapshot={`Checked ${shortStamp(data.checkedAt)} · ${stale ? 'Stale' : !read || data.error || data.sites.some((site) => site.role !== 'sandbox' && site.state !== 'current') ? 'Pending' : 'Verified'}`}
     >
       <div className="brief-groups">
         <span>
@@ -47,7 +47,10 @@ export function SiteVersions({
         </span>
         {data.error && <strong>{data.error}</strong>}
         {data.sites.map((site) => (
-          <CalloutGroup key={site.origin} title={site.name}>
+          <CalloutGroup
+            key={site.origin}
+            title={site.role === 'sandbox' ? `${site.name} (sandbox)` : site.name}
+          >
             <div className="brief-row">
               <a href={site.origin} target="_blank" rel="noreferrer">
                 {site.origin}

@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // The map canvas: the wire layer, the stage headers with their meters, and a card per section.
+import { FeatureMeters } from './FeatureMeters.tsx';
+import { featureSummary } from './feature-summary.ts';
 import type { ReactNode, RefObject } from 'react';
 import type { Snapshot } from '../core/contract.ts';
 import { cardAgents, type SeatGaugeReport } from '../core/seat-gauge.ts';
 import type { TicketProgress } from '../core/ticket-progress.ts';
 import type { TipControls } from './Bar.tsx';
 import { lastMergeAt, meters } from './meters.ts';
+import { hasOutcomes, outcome } from './outcomes.ts';
 import { Box, Meters } from './Box.tsx';
 import { stageMeters } from './stage.ts';
 import type { View } from './words.ts';
@@ -81,23 +84,35 @@ export function Board({
                 {st.index} · {st.name}
               </b>
               <div className="stage-meters">
-                <Meters
-                  id={`stage:${st.index}`}
-                  {...meters({
-                    tickets,
-                    work: stageWork.get(st.index),
-                    sections: st.nodes.map((node) => node.id),
-                    failed: snapFailed !== null,
-                    now,
-                    lastMerge: lastMergeAt(
+                {s.ticketClassification && !hasOutcomes(s) ? (
+                  <FeatureMeters
+                    counts={featureSummary(
                       s,
-                      st.nodes.map((node) => node.id),
-                    ),
-                  })}
-                  tip={tip}
-                  showTip={showTip}
-                  hideTip={hideTip}
-                />
+                      st.nodes.map((n) => n.id),
+                      now,
+                      snapFailed !== null,
+                    )}
+                  />
+                ) : (
+                  <Meters
+                    hidden={hasOutcomes(s)}
+                    id={`stage:${st.index}`}
+                    {...meters({
+                      tickets,
+                      work: stageWork.get(st.index),
+                      sections: st.nodes.map((node) => node.id),
+                      failed: snapFailed !== null,
+                      now,
+                      lastMerge: lastMergeAt(
+                        s,
+                        st.nodes.map((node) => node.id),
+                      ),
+                    })}
+                    tip={tip}
+                    showTip={showTip}
+                    hideTip={hideTip}
+                  />
+                )}
               </div>
             </div>
           ))}
@@ -106,6 +121,7 @@ export function Board({
               <Box
                 key={n.id}
                 n={n}
+                evidence={outcome(s, n.id, now, snapFailed !== null)}
                 stage={st.index}
                 agents={cardAgents(seatGauge, n.id, now)}
                 open={open === n.id}
@@ -117,6 +133,11 @@ export function Board({
                 tip={tip}
                 showTip={showTip}
                 hideTip={hideTip}
+                features={
+                  s.ticketClassification
+                    ? featureSummary(s, [n.id], now, snapFailed !== null)
+                    : undefined
+                }
                 work={s.work?.byNode[n.id]}
                 tickets={tickets}
                 ticketFailed={snapFailed !== null}
