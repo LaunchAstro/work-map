@@ -684,6 +684,7 @@ it('finishes a large first census in one run when the Sync gives it a longer bud
 async function slowCensus(
   count: number,
   slow: (size: number, asked: number) => boolean,
+  late: () => Promise<string> = () => new Promise<string>(() => {}),
 ): Promise<{ result: Awaited<ReturnType<typeof refreshMapGaps>>; asked: number[] }> {
   vi.useFakeTimers();
   try {
@@ -704,7 +705,7 @@ async function slowCensus(
         if (!query.includes('files(')) return answer;
         const size = [...query.matchAll(/p\d+: pullRequest/g)].length;
         asked.push(size);
-        return slow(size, asked.length) ? new Promise<string>(() => {}) : answer;
+        return slow(size, asked.length) ? late() : answer;
       },
     });
     await vi.advanceTimersByTimeAsync(120_000);
@@ -718,6 +719,19 @@ it('reads a batch GitHub is slow to answer again in halves instead of giving up 
   const { result, asked } = await slowCensus(12, (size) => size > 3);
   expect(result.report).toMatchObject({ complete: true, prsRead: 12, prsExpected: 12 });
   expect(asked).toEqual([12, 6, 3, 3, 6, 3, 3]);
+});
+
+it('halves a batch the collector itself stopped at five seconds', async () => {
+  // The collector reads with execFileSync, which throws this before any timer here can fire.
+  const { result, asked } = await slowCensus(
+    12,
+    (size) => size > 6,
+    async () => {
+      throw new Error('spawnSync gh ETIMEDOUT');
+    },
+  );
+  expect(result.report).toMatchObject({ complete: true, prsRead: 12, prsExpected: 12 });
+  expect(asked).toEqual([12, 6, 6]);
 });
 
 it('asks again for one PR whose files were slow once', async () => {
