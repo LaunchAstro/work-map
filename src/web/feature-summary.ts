@@ -3,9 +3,14 @@ import type { Snapshot } from '../core/contract.ts';
 import { selectedTicketCounts, ticketProgressCurrent } from '../core/ticket-progress.ts';
 import { featureCounts } from './feature-counts.ts';
 
-export type FeatureSummary = (ReturnType<typeof featureCounts> & { merged: string | null }) | null;
+export type FeatureSummary =
+  | (ReturnType<typeof featureCounts> & {
+      /** Merged PRs of the scope, or null when they were not all read. */
+      merged: number | null;
+    })
+  | null;
 
-function mergedContext(snapshot: Snapshot, ids: readonly string[] | null): string | null {
+function mergedPrs(snapshot: Snapshot, ids: readonly string[] | null): number | null {
   const work = snapshot.work;
   if (!work?.complete || work.error) return null;
   const repo = snapshot.sources.github?.repo.toLowerCase();
@@ -22,8 +27,7 @@ function mergedContext(snapshot: Snapshot, ids: readonly string[] | null): strin
       if (!repo || key.startsWith(repo + '#')) keys.add(key);
     }
   }
-  if (!keys.size) return null;
-  return `${keys.size} ${keys.size === 1 ? 'PR' : 'PRs'} merged`;
+  return keys.size;
 }
 
 export function featureSummary(
@@ -49,48 +53,71 @@ export function featureSummary(
   const result = featureCounts(counts, bugs, classification);
   return {
     ...result,
-    merged: result.unknown || !result.completed ? mergedContext(snapshot, ids) : null,
+    merged: mergedPrs(snapshot, ids),
   };
 }
 
-/** Whether the tickets not sorted yet are few enough that the bar still tells the truth: one in ten. */
-export const featuresCountable = (c: FeatureSummary): boolean =>
-  !!c && c.total > 0 && c.unknown * 10 <= c.total;
+const count = (n: number, one: string, many = one + 's'): string => `${n} ${n === 1 ? one : many}`;
 
 /**
- * What a card says on its face: the count, and only what would make it misleading. The tickets not sorted
- * yet show once they are more than one in ten, and merged PRs where no feature is done; `featureWords` has all.
+ * Whether the count can be drawn as a bar. Tickets not sorted yet may be features too; once they are more
+ * than half as many as the known ones, a bar would hide more than it shows.
  */
+export const featuresCountable = (c: FeatureSummary): boolean =>
+  !!c && c.total > 0 && c.unknown * 2 <= c.total;
+
+/** Where this part of the build stands, in one line a reader needs no key for. */
+export function statusWords(c: FeatureSummary): string {
+  if (!c) return 'Not read yet';
+  const left = c.total - c.completed;
+  const fixing = c.major + c.minor + c.unclassified + c.otherOpen;
+  if (left) {
+    if (!c.completed && c.merged === 0) return 'Not started';
+    return `${count(left, 'feature')} left to build`;
+  }
+  if (c.unknownOpen) return `${count(c.unknownOpen, 'ticket')} to sort before we know`;
+  const built = c.total
+    ? 'All features built'
+    : c.merged
+      ? 'No features left to build'
+      : 'No features on the list';
+  return fixing ? `${built}, fixes left` : built;
+}
+
+/** What a card says of its features beside the bar. */
 export function featureFace(c: FeatureSummary): string {
   if (!c) return featureWords(c);
   return [
-    c.total ? `${c.completed} of ${c.total} done` : c.unknown ? null : 'None planned',
-    c.unknown && !featuresCountable(c) ? `+ ${c.unknown} not sorted yet` : null,
-    c.completed ? null : c.merged,
+    c.total ? `${c.completed} of ${c.total} built` : 'None listed',
+    c.unknownOpen ? `+ ${c.unknownOpen} open, not sorted yet` : null,
   ]
     .filter(Boolean)
     .join('\n');
 }
 
+/** Everything behind the features line, for the hover and the copied brief. */
 export function featureWords(c: FeatureSummary): string {
   if (!c) return 'Pending · check ticket data';
-  const tickets = c.unknown === 1 ? 'ticket' : 'tickets';
-  const unsorted =
-    c.unknown === 0
-      ? null
-      : c.unknownCompleted === c.unknown
-        ? `+ ${c.unknown} closed ${tickets} not sorted yet`
-        : `+ ${c.unknown} ${tickets} not sorted yet${c.unknownCompleted ? `, ${c.unknownCompleted} closed` : ''}`;
-  const done = c.total ? `${c.completed} of ${c.total} done` : c.unknown ? null : 'None planned';
-  return [done, unsorted, c.merged].filter(Boolean).join('\n');
+  return [
+    c.total ? `${c.completed} of ${c.total} built` : 'None listed',
+    c.unknown
+      ? `${count(c.unknown, 'ticket')} not sorted yet, ${c.unknownCompleted} of them closed: no label says whether it is a feature, a bug or something else`
+      : null,
+    c.merged === null ? null : `${count(c.merged, 'PR')} merged`,
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 export function bugWords(c: FeatureSummary): string {
   if (!c) return 'Pending · check ticket data';
-  const words = [
+  const open = c.major + c.minor + c.unclassified;
+  if (!open) return 'None';
+  return [
+    `${open} to fix`,
     c.major ? `${c.major} major` : null,
-    c.minor ? `${c.minor} minor` : null,
-    c.unclassified ? `${c.unclassified} not graded yet` : null,
-  ].filter(Boolean);
-  return words.length ? words.join(' · ') : 'None';
+    c.unclassified ? `${c.unclassified} not graded` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }

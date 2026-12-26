@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { featureSummary, featureWords } from '../src/web/feature-summary.ts';
+import { featureSummary, featureWords, statusWords } from '../src/web/feature-summary.ts';
 import { buildWork } from '../src/core/work.ts';
 import { expect, it } from 'vitest';
 import { buildSnapshot } from '../src/core/snapshot.ts';
@@ -107,13 +107,13 @@ it('shows one pair of unweighted meters per scope, excluding closed bugs and non
   const root = render(false, progress, { ...s.ticketClassification, 'Example/api#4': 'other' });
   for (const scope of [root.querySelector('.overall-meters'), root.querySelectorAll('.stage')[1]]) {
     expect(scope?.querySelectorAll('.bar')).toHaveLength(2);
-    expect(scope?.textContent).toContain('1 of 2 done');
+    expect(scope?.textContent).toContain('1 of 2 built');
     expect(scope?.querySelector('.feature-row')?.textContent).not.toContain('not sorted');
-    expect(scope?.textContent).toContain('1 major · 1 minor · 1 not graded yet');
+    expect(scope?.textContent).toContain('3 to fix · 1 major · 1 not graded');
   }
-  expect(root.querySelector('#n-tasks')?.textContent).toContain('1 of 1 done');
-  expect(root.querySelector('#n-fix')?.textContent).toContain('0 of 1 done');
-  expect(root.querySelector('#n-found')?.textContent).toContain('None planned');
+  expect(root.querySelector('#n-tasks')?.textContent).toContain('1 of 1 built');
+  expect(root.querySelector('#n-fix')?.textContent).toContain('0 of 1 built');
+  expect(root.querySelector('#n-found')?.textContent).toContain('None listed');
   expect(
     root.querySelector('.open-bugs,.review-meter,.progress-meter,.tickets-meter,.score-line'),
   ).toBeNull();
@@ -123,29 +123,32 @@ it('withholds failed and held figures without hiding unaffected sections', () =>
   const root = render(false, { ...progress, pendingSections: ['tasks'] });
   expect(root.querySelector('.overall-meters')?.textContent).toContain('Pending');
   expect(root.querySelector('#n-tasks')?.textContent).not.toContain('1 major');
-  expect(root.querySelector('#n-fix')?.textContent).toContain('0 of 1 done');
+  expect(root.querySelector('#n-fix')?.textContent).toContain('0 of 1 built');
 });
 it('copies the same section counts and withholds them after a failed refresh', () => {
   const node = s.stages[1]!.nodes[0]!;
   const text = buildSectionBrief(s, node).source.join(' ');
-  expect(text).toContain('1 of 1 done');
-  expect(text).toContain('+ 1 ticket not sorted yet');
+  expect(text).toContain('1 of 1 built');
+  expect(text).toContain('1 ticket not sorted yet, 0 of them closed');
+  expect(text).toContain('1 ticket to sort before we know');
   expect(text).not.toContain('%');
-  expect(text).toContain('1 major · 1 minor · 1 not graded yet');
-  expect(buildSectionBrief(s, node, true).source.join(' ')).not.toContain('1 of 1 done');
+  expect(text).toContain('3 to fix · 1 major · 1 not graded');
+  expect(buildSectionBrief(s, node, true).source.join(' ')).not.toContain('1 of 1 built');
 });
 
 it('explains the feature denominator once and avoids a false zero when every candidate is untyped', () => {
   const root = render(false, progress, {});
   const headline = root.querySelector('.overall-meters');
   expect(headline?.textContent).toContain(
-    'A feature counts as done once its ticket is finished. Tickets not sorted yet have no label saying what they are, so they are not counted.',
+    'A feature counts as built once its ticket is finished. Other jobs are tidying, tests and documents.',
   );
-  expect(root.querySelector('#n-tasks')?.textContent).toContain('+ 3 not sorted yet');
-  expect(root.querySelector('#n-tasks')?.textContent).not.toContain('None planned');
+  expect(root.querySelector('#n-tasks')?.textContent).toContain(
+    'None listed\n+ 2 open, not sorted yet',
+  );
+  expect(root.querySelector('#n-tasks')?.textContent).toContain('2 tickets to sort before we know');
   expect(root.querySelector('#n-tasks [role="meter"]')).toBeNull();
   expect(
-    root.textContent?.split('A feature counts as done once its ticket is finished.'),
+    root.textContent?.split('A feature counts as built once its ticket is finished.'),
   ).toHaveLength(2);
 });
 
@@ -164,38 +167,74 @@ it('withholds a misleading zero for one open feature with 28 untyped tickets inc
     root.querySelector('#n-tasks'),
   ]) {
     const row = scope?.querySelector('.feature-row');
-    expect(row?.textContent).toContain('0 of 1 done');
-    expect(row?.textContent).toContain('+ 28 not sorted yet');
+    expect(row?.textContent).toContain('0 of 1 built');
+    expect(row?.textContent).toContain('+ 6 open, not sorted yet');
     expect(row?.textContent).not.toContain('%');
     expect(row?.querySelector('.bar,[role="meter"],[aria-valuenow]')).toBeNull();
     expect(scope?.querySelectorAll('.bar')).toHaveLength(1);
-    expect(scope?.textContent).toContain('1 major · 1 minor · 1 not graded yet');
+    expect(scope?.textContent).toContain('3 to fix · 1 major · 1 not graded');
   }
   expect(root.querySelector('#n-tasks')?.getAttribute('data-progress')).toBe('unknown');
-  expect(root.querySelector('#n-tasks')?.getAttribute('aria-label')).toContain('22 closed');
+  expect(root.querySelector('#n-tasks')?.getAttribute('aria-label')).toContain('22 of them closed');
 });
 
-it('keeps the bar while the tickets not sorted yet are one in ten or fewer, and says how many', () => {
-  const done = Array.from({ length: 10 }, (_, i) => ({
+it('draws the bar until the tickets not sorted yet are more than half as many as the known ones', () => {
+  const built = Array.from({ length: 10 }, (_, i) => ({
     ...rows[0]!,
     key: 'Example/api#' + (i + 200),
   }));
   const loose = (n: number) =>
     Array.from({ length: n }, (_, i) => ({ ...rows[0]!, key: 'Example/api#' + (i + 300) }));
-  const classification = Object.fromEntries(done.map((t) => [t.key, 'feature' as const]));
-  for (const [count, words, meters] of [
-    [1, '+ 1 closed ticket not sorted yet', 1],
-    [2, '+ 2 closed tickets not sorted yet', 0],
+  const classification = Object.fromEntries(built.map((t) => [t.key, 'feature' as const]));
+  for (const [count, meters] of [
+    [5, 1],
+    [6, 0],
   ] as const) {
-    const tickets = { ...progress, ...group([...done, ...loose(count)]), bugs: group([]) };
-    const row = render(false, tickets, classification).querySelector('#n-tasks .feature-row');
-    expect(row?.textContent).toContain('10 of 10 done');
-    // Few enough and it moves to the hover; the bar stops short of full either way.
-    expect(row?.textContent?.includes('not sorted yet')).toBe(meters === 0);
-    expect(row?.querySelector('span')?.getAttribute('title')).toContain(words);
-    expect(row?.querySelector('[role="meter"]')?.getAttribute('aria-valuenow') ?? '99').toBe('99');
+    const tickets = { ...progress, ...group([...built, ...loose(count)]), bugs: group([]) };
+    const card = render(false, tickets, classification).querySelector('#n-tasks');
+    const row = card?.querySelector('.feature-row');
+    expect(card?.querySelector('.feature-status')?.textContent).toBe('All features built');
+    // Closed ones leave nothing to do, so they are only in the hover.
+    expect(row?.textContent).toBe('Features10 of 10 built');
+    expect(row?.querySelector('span')?.getAttribute('title')).toContain(
+      `${count} tickets not sorted yet, ${count} of them closed`,
+    );
+    expect(row?.querySelector('[role="meter"]')?.getAttribute('aria-valuenow') ?? '100').toBe(
+      '100',
+    );
     expect(row?.querySelectorAll('[role="meter"]')).toHaveLength(meters);
   }
+});
+
+const none = {
+  completed: 0,
+  total: 0,
+  major: 0,
+  minor: 0,
+  unclassified: 0,
+  unknown: 0,
+  unknownCompleted: 0,
+  unknownOpen: 0,
+  otherOpen: 0,
+  merged: 0,
+};
+it.each([
+  ['Not read yet', null],
+  ['Not started', { ...none, total: 8 }],
+  // Merged PRs not read: a section is never called not started on a guess.
+  ['8 features left to build', { ...none, total: 8, merged: null }],
+  ['1 feature left to build', { ...none, total: 3, completed: 2, minor: 4 }],
+  ['All features built, fixes left', { ...none, total: 3, completed: 3, minor: 4 }],
+  ['All features built, fixes left', { ...none, total: 3, completed: 3, otherOpen: 1 }],
+  ['All features built', { ...none, total: 3, completed: 3 }],
+  [
+    '2 tickets to sort before we know',
+    { ...none, total: 3, completed: 3, unknown: 2, unknownOpen: 2 },
+  ],
+  ['No features left to build, fixes left', { ...none, major: 2, unknown: 2, merged: 117 }],
+  ['No features on the list', none],
+] as const)('a card says where it stands: %s', (words, summary) => {
+  expect(statusWords(summary)).toBe(words);
 });
 
 it('shows distinct merged product PRs separately for complete reviews with incomplete classification or no completed features', () => {
@@ -258,7 +297,7 @@ it('shows distinct merged product PRs separately for complete reviews with incom
     );
   expect(words(['tasks', 'fix'])).toContain('2 PRs merged');
   expect(words(['tasks'])).toContain('2 PRs merged');
-  expect(words(['fix'])).toContain('0 of 1 done');
+  expect(words(['fix'])).toContain('0 of 1 built');
   expect(words(['fix'])).toContain('2 PRs merged');
   expect(words(['tasks'], false)).not.toContain('merged');
   expect(words(null)).not.toContain('merged');

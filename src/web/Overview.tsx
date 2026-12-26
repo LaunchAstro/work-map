@@ -275,8 +275,8 @@ export function Overview({
                 {s.ticketClassification ? (
                   <>
                     <span className="feature-note">
-                      A feature counts as done once its ticket is finished. Tickets not sorted yet
-                      have no label saying what they are, so they are not counted.
+                      A feature counts as built once its ticket is finished. Other jobs are tidying,
+                      tests and documents.
                     </span>
                     <FeatureMeters counts={featureSummary(s, null, now, snapFailed !== null)} />
                     <span className="momentum">
