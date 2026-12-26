@@ -217,12 +217,14 @@ const none = {
   unknownOpen: 0,
   otherOpen: 0,
   merged: 0,
+  touched: false as boolean | null,
 };
 it.each([
   ['Not read yet', null],
   ['Not started', { ...none, total: 8 }],
   // Merged PRs not read: a section is never called not started on a guess.
-  ['8 features left to build', { ...none, total: 8, merged: null }],
+  ['8 features left to build', { ...none, total: 8, merged: null, touched: null }],
+  ['8 features left to build', { ...none, total: 8, touched: true }],
   ['1 feature left to build', { ...none, total: 3, completed: 2, minor: 4 }],
   ['All features built, fixes left', { ...none, total: 3, completed: 3, minor: 4 }],
   ['All features built, fixes left', { ...none, total: 3, completed: 3, otherOpen: 1 }],
@@ -299,6 +301,20 @@ it('shows distinct merged product PRs separately for complete reviews with incom
   expect(words(['tasks'])).toContain('2 PRs merged');
   expect(words(['fix'])).toContain('0 of 1 built');
   expect(words(['fix'])).toContain('2 PRs merged');
+  // Work has begun once any PR stands on a section: an open one, or one merged in another repository.
+  const status = (prs: readonly { key: string; state: 'OPEN' | 'MERGED' }[], complete = true) => {
+    const rest = byNode['fix']!.review.prs[0]!;
+    const fix = {
+      ...byNode['fix']!,
+      review: { ...byNode['fix']!.review, complete, prs: prs.map((p) => ({ ...rest, ...p })) },
+    };
+    const read = { ...snapshot, work: { ...work, byNode: { ...byNode, fix } } };
+    return statusWords(featureSummary(read, ['fix'], Date.parse(at), false));
+  };
+  expect(status([])).toBe('Not started');
+  expect(status([{ key: 'Example/api#21', state: 'OPEN' }])).toBe('1 feature left to build');
+  expect(status([{ key: 'Example/docs#21', state: 'MERGED' }])).toBe('1 feature left to build');
+  expect(status([], false)).toBe('1 feature left to build');
   expect(words(['tasks'], false)).not.toContain('merged');
   expect(words(null)).not.toContain('merged');
   expect(
