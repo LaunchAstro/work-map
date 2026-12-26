@@ -31,16 +31,32 @@ it('draws 30 days that turn at the map zone midnight, the newest one today so fa
   expect([chart.average, chart.per]).toEqual([2 / 30, 'day']);
 });
 
-it('draws every merge: by the day while they fit, then by the week, losing none', () => {
+it('draws every merge by the calendar month, an empty month included', () => {
   const at = '2026-10-19T03:30:00Z';
-  const short = mergeChart(merged('2026-10-10T03:00:00Z', '2026-10-19T03:00:00Z'), at, 'all');
-  expect([short.bars.length, total(short), short.each]).toEqual([10, 2, 'day']);
-  const long = mergeChart(merged('2026-06-01T03:00:00Z', '2026-10-19T03:00:00Z'), at, 'all');
-  expect([total(long), long.each]).toEqual([2, 'week']);
-  expect(long.bars[0]?.count).toBe(1);
-  expect(long.bars.at(-1)?.count).toBe(1);
-  expect(long.bars.at(-1)?.span).toBe('13 Oct – 19 Oct');
-  expect(long.per).toBe('day');
+  // 14:00Z on the 31st is already the 1st in UTC+10.
+  const chart = mergeChart(
+    merged(
+      '2026-07-20T03:00:00Z',
+      '2026-08-31T13:59:59Z',
+      '2026-09-30T14:00:00Z',
+      '2026-10-19T03:00:00Z',
+    ),
+    at,
+    'all',
+  );
+  expect(chart.each).toBe('month');
+  expect(chart.bars.map((bar) => [bar.label, bar.span, bar.count])).toEqual([
+    ['Jul', 'July 2026', 1],
+    ['Aug', 'August 2026', 1],
+    ['Sept', 'September 2026', 0],
+    ['Oct', 'October 2026', 2],
+  ]);
+  expect(chart.bars.at(-1)?.end).toBe('2026-10-19T03:30:00.000Z');
+  expect(chart.per).toBe('day');
+  // The same month a year apart is two bars.
+  const years = mergeChart(merged('2025-10-19T03:00:00Z', '2026-10-19T03:00:00Z'), at, 'all');
+  expect(years.bars).toHaveLength(13);
+  expect([years.bars[0]?.span, years.bars.at(-1)?.span]).toEqual(['October 2025', 'October 2026']);
 });
 
 it('has no bars without a time or a merge, and never counts one after the read', () => {

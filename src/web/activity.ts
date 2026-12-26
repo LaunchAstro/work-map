@@ -1,5 +1,13 @@
 import type { PrView } from '../core/contract.ts';
-import { dayLabel, dayStart, hourLabel, hourSpan, hourStart } from '../core/time.ts';
+import {
+  dayLabel,
+  dayStart,
+  hourLabel,
+  hourSpan,
+  hourStart,
+  monthLabel,
+  monthName,
+} from '../core/time.ts';
 
 export type MergeHour = { start: string; end: string; count: number };
 export type MergeAxis = { readonly ceiling: number; readonly ticks: readonly number[] };
@@ -74,14 +82,11 @@ export interface MergeBar extends MergeHour {
 }
 export interface MergeChart {
   readonly bars: readonly MergeBar[];
-  readonly each: 'hour' | 'day' | 'week';
+  readonly each: 'hour' | 'day' | 'month';
   /** Merges per hour or per day over the whole range; null with no bars. */
   readonly average: number | null;
   readonly per: 'hr' | 'day';
 }
-
-/** More days than this are drawn as weeks. */
-const MOST_DAYS = 31;
 
 /** The starts of the last `count` days in the map's zone, oldest first, today's last. */
 function dayStarts(end: number, count: number): number[] {
@@ -90,9 +95,11 @@ function dayStarts(end: number, count: number): number[] {
   return starts.toReversed();
 }
 
+const monthOf = (at: number): string => monthName(new Date(at).toISOString());
+
 /**
- * The merge chart for a range: clock hours for 12 hours and a day, the map's own days for 30, and for
- * every merge read its days, or weeks ending today once the days no longer fit.
+ * The merge chart for a range: clock hours for 12 hours and a day, the map's own days for 30, and
+ * calendar months for every merge read, the first from its first merge and the newest so far.
  */
 export function mergeChart(
   prs: Readonly<Record<string, PrView>>,
@@ -127,26 +134,25 @@ export function mergeChart(
     while (back.at(-1)! > first) back.push(dayStart(back.at(-1)! - 1));
     days = back.toReversed();
   }
-  const weeks = days.length > MOST_DAYS;
-  const starts = weeks ? days.filter((_, i) => i === 0 || (days.length - i) % 7 === 0) : days;
+  const monthly = range === 'all';
+  const starts = monthly
+    ? days.filter((start, i) => i === 0 || monthOf(start) !== monthOf(days[i - 1]!))
+    : days;
   const bars = starts.map((start, i) => {
     const until = starts[i + 1] ?? end;
     const last = i === starts.length - 1;
     const from = new Date(start).toISOString();
-    const label = dayLabel(from);
     return {
       start: from,
       end: new Date(until).toISOString(),
       count: merges.filter((merged) => merged >= start && (last || merged < until)).length,
-      label,
-      span: weeks
-        ? `${label} – ${dayLabel(new Date(last ? end : until - 1).toISOString())}`
-        : label,
+      label: monthly ? monthLabel(from) : dayLabel(from),
+      span: monthly ? monthName(from) : dayLabel(from),
     };
   });
   return {
     bars,
-    each: weeks ? 'week' : 'day',
+    each: monthly ? 'month' : 'day',
     average: bars.reduce((sum, bar) => sum + bar.count, 0) / days.length,
     per: 'day',
   };

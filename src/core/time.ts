@@ -52,6 +52,8 @@ function formats(display: TimeDisplay) {
     clock: zoned({ hour: 'numeric', minute: '2-digit' }),
     date: zoned({ year: 'numeric', month: 'numeric', day: 'numeric' }),
     day: zoned({ day: 'numeric', month: 'short' }),
+    month: zoned({ month: 'short' }),
+    monthYear: zoned({ month: 'long', year: 'numeric' }),
     // Plain digits whatever the locale, for reading the clock back.
     clockParts: new Intl.DateTimeFormat('en-US', {
       timeZone: display.timeZone,
@@ -130,6 +132,9 @@ export const sameDay = (a: number, b: number): boolean =>
 export const hourLabel = (at: string): string => shown.hour.format(new Date(at));
 /** For example "26 Dec": a merge-chart bar's day. */
 export const dayLabel = (at: string): string => shown.day.format(new Date(at));
+/** For example "Dec", and in full "December 2026": a merge-chart bar's month. */
+export const monthLabel = (at: string): string => shown.month.format(new Date(at));
+export const monthName = (at: string): string => shown.monthYear.format(new Date(at));
 /** For example "1:00 pm – 1:30 pm". */
 export const hourSpan = (from: string, to: string): string =>
   `${shown.clock.format(new Date(from))} – ${shown.clock.format(new Date(to))}`;

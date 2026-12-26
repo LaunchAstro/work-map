@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { buildSnapshot } from '../src/core/snapshot.ts';
 import { parseBuildUnits, type Audit, type Flow } from '../src/core/plan.ts';
+import { monthName } from '../src/core/time.ts';
 import type { MergeRange } from '../src/web/activity.ts';
 import { Overview } from '../src/web/Overview.tsx';
 import { SyncControls, type SyncUi } from '../src/web/Sync.tsx';
@@ -135,11 +136,17 @@ it('folds to its tabs, says so to a screen reader, and opens again from the butt
   expect(calls.setFolded).toHaveBeenLastCalledWith(false);
 });
 
+/** How many calendar months of the map's zone the last `days` days touch. */
+function monthsBack(days: number): number {
+  const month = (ago: number): string =>
+    monthName(new Date(Date.parse(at) - ago * 86_400_000).toISOString());
+  return new Set(Array.from({ length: days + 1 }, (_, ago) => month(ago))).size;
+}
 it.each([
   ['12h', 12, 1],
   ['1d', 24, 1],
   ['30d', 30, 2],
-  ['all', 12, 3],
+  ['all', monthsBack(80), 3],
 ] as const)('the %s range draws %i bars holding %i merges', (range, bars, merges) => {
   const calls = overview({ range });
   const drawn = [...host.querySelectorAll('.merge-graph button')];
