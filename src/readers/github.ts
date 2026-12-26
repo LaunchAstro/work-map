@@ -10,6 +10,7 @@
 //      newest first, stopping at the watermark: one call when little has changed.
 // `gh` is passed in as `run(args) -> stdout`, so the tests use a fake.
 
+import { pager, readShrinking, realSleep } from './page-retry.ts';
 import type { GithubRunLog } from '../core/contract.ts';
 import type { PrInput } from '../core/refs.ts';
 import type { SwitchOnInput } from '../core/snapshot.ts';
@@ -138,6 +139,8 @@ export interface RefreshInput {
   readonly repo?: string;
   readonly floor?: number;
   readonly pageSize?: number;
+  /** Waits between retries of a page GitHub answered with 502; real time by default. */
+  readonly sleep?: (ms: number) => Promise<void>;
   readonly now: Date;
   /** The title switch-on issues start with; unset, Switch-on. */
   readonly switchOnTitle?: string | undefined;
@@ -197,6 +200,7 @@ export async function refresh(
       let issuesDone = false;
       let newestPr = cache.prsWatermark;
       let newestIssue = cache.issuesWatermark;
+      const mergesPager = pager(pageSize);
       // The first call asks for both; later calls ask only for whichever still has pages.
       while (!prsDone || !issuesDone) {
         if (calls.graphql > 0 && (remaining.graphql ?? 0) < floor) {
@@ -205,24 +209,36 @@ export async function refresh(
           skipped = `rate limit fell under ${floor} part-way; the rest waits for the next run`;
           break;
         }
-        const vars: string[] = [];
-        const args = ['api', 'graphql'];
-        if (!prsDone) {
-          vars.push('$owner: String!', '$name: String!', '$n: Int!', '$prCursor: String');
-          args.push('-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `n=${pageSize}`);
-          if (prCursor) args.push('-f', `prCursor=${prCursor}`);
-        }
-        if (!issuesDone) {
-          vars.push('$q: String!', '$issueCursor: String');
-          args.push('-f', `q=${q}`);
-          if (issueCursor) args.push('-f', `issueCursor=${issueCursor}`);
-        }
         const first = calls.graphql === 0;
-        const query = `query(${vars.join(', ')}) { rateLimit { cost remaining } ${prsDone ? '' : PR_PAGE} ${issuesDone ? '' : ISSUE_SEARCH} ${first ? OPEN_STATE : ''} }`;
-        args.splice(2, 0, '-f', `query=${query}`);
+        // RELAYKICK1332: one page of merges and switch-on issues, halved on a 502 (page-retry.ts).
+        const pageArgs = (size: number): string[] => {
+          const vars: string[] = [];
+          const args = ['api', 'graphql'];
+          if (!prsDone) {
+            vars.push('$owner: String!', '$name: String!', '$n: Int!', '$prCursor: String');
+            args.push('-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `n=${size}`);
+            if (prCursor) args.push('-f', `prCursor=${prCursor}`);
+          }
+          if (!issuesDone) {
+            vars.push('$q: String!', '$issueCursor: String');
+            args.push('-f', `q=${q}`);
+            if (issueCursor) args.push('-f', `issueCursor=${issueCursor}`);
+          }
+          const search = ISSUE_SEARCH.replace('first: 100', `first: ${Math.min(100, size * 2)}`);
+          const query = `query(${vars.join(', ')}) { rateLimit { cost remaining } ${prsDone ? '' : PR_PAGE} ${issuesDone ? '' : search} ${first ? OPEN_STATE : ''} }`;
+          args.splice(2, 0, '-f', `query=${query}`);
+          return args;
+        };
         calls.graphql++;
         // oxlint-disable-next-line no-await-in-loop -- each page needs the cursor the one before it returned
-        const res = JSON.parse(await run(args)) as GqlAnswer;
+        const text = await readShrinking({
+          pager: mergesPager,
+          what: `${repo} merges`,
+          args: pageArgs,
+          run,
+          sleep: input.sleep ?? realSleep,
+        });
+        const res = JSON.parse(text) as GqlAnswer;
         if (res.errors?.length)
           throw new Error(`GitHub GraphQL: ${res.errors.map((e) => e.message).join('; ')}`);
         if (!res.data) throw new Error('GitHub GraphQL answered no data');

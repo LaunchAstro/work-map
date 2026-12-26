@@ -403,6 +403,18 @@ export function buildTicketProgress(input: {
     input.nodes.flatMap((node) => node.units.map((unit) => [unit.id, node.id] as const)),
   );
   const matcher = idMatcher([...Object.keys(input.plan.units), ...Object.keys(input.plan.tickets)]);
+  /** code-factory#44: the one section, or outside, the ticket's own area labels name. */
+  const areaOf = (labels: readonly string[]): { section: string; label: string } | null => {
+    const prefix = settings.areaLabel;
+    if (!prefix) return null;
+    const hits = labels.flatMap((label) => {
+      const section = label.startsWith(prefix) ? label.slice(prefix.length).trim() : '';
+      return section && (sections.has(section) || section === 'outside')
+        ? [{ section, label }]
+        : [];
+    });
+    return hits.length && new Set(hits.map((n) => n.section)).size === 1 ? hits[0]! : null;
+  };
   const resolve = (
     key: string,
     visited = new Set<string>(),
@@ -435,6 +447,12 @@ export function buildTicketProgress(input: {
       owner,
       matcher,
     );
+    const area = areaOf(issue.labels);
+    if (area)
+      return {
+        section: area.section,
+        mapping: `${key} label ${area.label}${override && override !== area.section ? `; supersedes project progress override ${override}` : ''}`,
+      };
     if (override)
       return {
         section: override,

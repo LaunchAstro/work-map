@@ -200,6 +200,8 @@ export interface Snapshot {
   readonly loadingBay?: import('./loading-bay.ts').LoadingBay;
   readonly work?: WorkView;
   readonly mapGaps?: MapGapReport | null;
+  /** code-factory#45: section id to the sections its code imports from, from the repository. */
+  readonly sectionConnections?: Readonly<Record<string, readonly string[]>>;
   readonly schema: typeof SNAPSHOT_SCHEMA;
   readonly id: string;
   readonly type: 'map';

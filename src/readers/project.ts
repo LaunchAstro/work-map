@@ -136,6 +136,7 @@ const ProjectSchema: z.ZodType<Project> = z.object({
         issues: z
           .record(z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#[1-9]\d*$/), z.string().min(1))
           .optional(),
+        areaLabel: z.string().min(1).optional(),
         bugLabels: z.array(z.string().min(1)).optional(),
         featureUnits: z.array(z.string().min(1)).optional(),
         featureIssues: issueKeys.optional(),
@@ -243,6 +244,12 @@ export interface Project {
         readonly minorBugLabels?: readonly string[] | undefined;
         readonly majorBugLabels?: readonly string[] | undefined;
         readonly featureLabels?: readonly string[] | undefined;
+        /**
+         * The prefix of a ticket's own section label, such as `area: `. A ticket whose labels with this
+         * prefix name exactly one section on the diagram, or `outside`, is placed there ahead of every
+         * other rule (code-factory#44).
+         */
+        readonly areaLabel?: string | undefined;
         /** Labels of question cards (grilling, research, prototype): counted nowhere. */
         readonly skipLabels?: readonly string[] | undefined;
         /**

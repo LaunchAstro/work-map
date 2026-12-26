@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { RETRY_MS, TOO_BIG, realSleep } from './page-retry.ts';
 import { z } from 'zod';
 import { compileSectionMap, ownerOf, type SectionMapFile } from '../core/sections.ts';
 import { currentMapGapReport, gapCounts, type MapGapReport } from '../core/map-gaps.ts';
@@ -78,6 +79,8 @@ export async function refreshMapGaps(input: {
   readonly previousReport?: unknown;
   readonly clock?: () => number;
   readonly budgetMs?: number;
+  /** Waits before a batch GitHub answered 502 for is read again in halves; real time by default. */
+  readonly sleep?: (ms: number) => Promise<void>;
   /** PRs read so far and PRs expected, after each batch. */
   readonly progress?: (read: number, expected: number) => void;
 }): Promise<{ report: MapGapReport; cache: MapGapCache }> {
@@ -167,10 +170,10 @@ export async function refreshMapGaps(input: {
     }
   };
   const [owner = '', name = ''] = map.repo.split('/');
-  const query = async (
+  const queryOnce = async (
     prs: readonly Pr[],
     fileKeys: ReadonlySet<string>,
-    cursors: ReadonlyMap<string, string> = new Map(),
+    cursors: ReadonlyMap<string, string>,
   ) => {
     // At most twenty 100-file connections, or one hundred metadata-only PRs: leave room
     // for the batch's cost above the reserve before sending a query.
@@ -200,6 +203,28 @@ export async function refreshMapGaps(input: {
       if (!value || value.headRefOid !== pr.headRefOid) throw new Error('revision');
     }
     return result.data.repository;
+  };
+  /**
+   * RELAYKICK1332: a batch GitHub answers 502 for is too big to build in time; read it again as two
+   * halves after a short wait, down to one PR, keeping what each half returns (page-retry.ts).
+   */
+  const query = async (
+    prs: readonly Pr[],
+    fileKeys: ReadonlySet<string>,
+    cursors: ReadonlyMap<string, string> = new Map(),
+    attempt = 0,
+  ): Promise<Awaited<ReturnType<typeof queryOnce>>> => {
+    try {
+      return await queryOnce(prs, fileKeys, cursors);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!TOO_BIG.test(message) || prs.length <= 1) throw error;
+      await (input.sleep ?? realSleep)(Math.min(RETRY_MS * 2 ** attempt, 8_000));
+      const half = Math.ceil(prs.length / 2);
+      const first = await query(prs.slice(0, half), fileKeys, cursors, attempt + 1);
+      const second = await query(prs.slice(half), fileKeys, cursors, attempt + 1);
+      return { ...first, ...second };
+    }
   };
   try {
     const sectionMap = compileSectionMap(map);

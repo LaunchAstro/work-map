@@ -27,6 +27,10 @@ export function SectionCallout(props: {
 }): ReactNode {
   const [copyFailed, setCopyFailed] = useState(false);
   const { n } = props;
+  const connections = props.snapshot.sectionConnections?.[n.id];
+  const titleOf = new Map(
+    props.snapshot.stages.flatMap((stage) => stage.nodes.map((node) => [node.id, node.title])),
+  );
   const brief = buildSectionBrief(
     props.snapshot,
     n,
@@ -82,6 +86,13 @@ export function SectionCallout(props: {
       close={props.close}
     >
       <p className="section-context">{n.text}</p>
+      {connections ? (
+        <p className="section-connections">
+          {connections.length
+            ? `Imports from: ${connections.map((id) => titleOf.get(id) ?? id).join(', ')}`
+            : 'Imports from no other section'}
+        </p>
+      ) : null}
       {opted ? <p>{brief.source[0]}</p> : inventory}
       {copyFailed ? <p role="alert">Couldn’t copy the section context.</p> : null}
       <div className="brief-groups">
