@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { refreshMapGaps } from '../src/readers/map-gaps.ts';
 import { previousMapGapReport } from './previous-screen.ts';
@@ -678,4 +678,70 @@ it('finishes a large first census in one run when the Sync gives it a longer bud
   expect(result.report).toMatchObject({ complete: true, prsRead: 600, prsExpected: 600 });
   expect(seen.at(-1)).toEqual([600, 600]);
   expect(seen.map(([read]) => read)).toEqual(seen.map(([read]) => read).toSorted((a, b) => a - b));
+});
+
+/** Runs a census of `count` PRs under a fake clock; `slow` names the reads GitHub never answers in time. */
+async function slowCensus(
+  count: number,
+  slow: (size: number, asked: number) => boolean,
+  late: () => Promise<string> = () => new Promise<string>(() => {}),
+): Promise<{ result: Awaited<ReturnType<typeof refreshMapGaps>>; asked: number[] }> {
+  vi.useFakeTimers();
+  try {
+    const many = Array.from({ length: count }, (_, i) => pr(i + 1));
+    const asked: number[] = [];
+    const reading = refreshMapGaps({
+      map,
+      prs: many,
+      inventoryComplete: true,
+      now,
+      budgetMs: 600_000,
+      sleep: async () => {},
+      run: async (args) => {
+        if (args[1] === 'rate_limit') return limits;
+        const query = args.find((a) => a.startsWith('query=')) ?? '';
+        const node = { headRefOid: head, baseRefOid: base, files: files(['orphan']) };
+        const answer = response(args, Object.fromEntries(many.map((p) => [p.number, node])));
+        if (!query.includes('files(')) return answer;
+        const size = [...query.matchAll(/p\d+: pullRequest/g)].length;
+        asked.push(size);
+        return slow(size, asked.length) ? late() : answer;
+      },
+    });
+    await vi.advanceTimersByTimeAsync(120_000);
+    return { result: await reading, asked };
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+it('reads a batch GitHub is slow to answer again in halves instead of giving up the census', async () => {
+  const { result, asked } = await slowCensus(12, (size) => size > 3);
+  expect(result.report).toMatchObject({ complete: true, prsRead: 12, prsExpected: 12 });
+  expect(asked).toEqual([12, 6, 3, 3, 6, 3, 3]);
+});
+
+it('halves a batch the collector itself stopped at five seconds', async () => {
+  // The collector reads with execFileSync, which throws this before any timer here can fire.
+  const { result, asked } = await slowCensus(
+    12,
+    (size) => size > 6,
+    async () => {
+      throw new Error('spawnSync gh ETIMEDOUT');
+    },
+  );
+  expect(result.report).toMatchObject({ complete: true, prsRead: 12, prsExpected: 12 });
+  expect(asked).toEqual([12, 6, 6]);
+});
+
+it('asks again for one PR whose files were slow once', async () => {
+  const { result, asked } = await slowCensus(1, (_size, times) => times === 1);
+  expect(result.report).toMatchObject({ complete: true, prsRead: 1 });
+  expect(asked).toEqual([1, 1]);
+});
+
+it('stops after three tries of one PR GitHub never answers for, leaving the census pending', async () => {
+  const { result, asked } = await slowCensus(1, () => true);
+  expect(result.report).toMatchObject({ complete: false, prsRead: 0 });
+  expect(asked).toEqual([1, 1, 1]);
 });

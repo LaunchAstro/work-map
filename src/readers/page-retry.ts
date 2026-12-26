@@ -6,8 +6,8 @@
 // again from the same cursor, so the pages already read stand and the read never starts over. At the
 // floor it stops and names the page size reached. Any other error is passed on at once.
 
-/** GitHub's answers when a page took too long to build. */
-export const TOO_BIG: RegExp = /HTTP 50[24]\b|timed out|timeout|something went wrong/i;
+/** GitHub's answers when a page took too long to build, and execFileSync's when a read's own limit stopped it. */
+export const TOO_BIG: RegExp = /HTTP 50[24]\b|timed out|timeout|ETIMEDOUT|something went wrong/i;
 export const PAGE_FLOOR: number = 3;
 export const RETRY_MS: number = 2_000;
 
