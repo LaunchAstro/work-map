@@ -15,6 +15,7 @@ import { pendingTicketProgress, type TicketProgress } from '../src/core/ticket-p
 import { buildWork, withWork, type OpenPr } from '../src/core/work.ts';
 import { readProject, type Project } from '../src/readers/project.ts';
 import { Overview } from '../src/web/Overview.tsx';
+import { buildSectionBrief } from '../src/web/sectionBrief.ts';
 import { currentSnapshot } from '../src/web/snapshot.ts';
 
 const at = '2026-10-26T00:00:00.000Z';
@@ -93,8 +94,13 @@ const tickets: TicketProgress = {
   reason: null,
   unplaced: [{ ...ticket, state: 'OPEN', stateReason: null, section: null, mapping: 'none' }],
 };
-const work = (project: Project, issues: Parameters<typeof buildWork>[0]['issues'] = {}) =>
+const work = (
+  project: Project,
+  issues: Parameters<typeof buildWork>[0]['issues'] = {},
+  prFiles?: Readonly<Record<string, string>>,
+) =>
   buildWork({
+    prFiles,
     project,
     ticketProgress: tickets,
     plan,
@@ -163,6 +169,51 @@ it('lists open and merged PRs no section places, leaving out PRs declared outsid
   ]);
   // Without the setting the work view keeps its old shape exactly.
   expect(work(base)).not.toHaveProperty('offMap');
+});
+
+it('a PR nothing else places takes the section owning most of its files, and its own words still win', () => {
+  const placed = work(
+    sections,
+    {},
+    {
+      'Acme/app#11': 'fix',
+      'Acme/app#20': 'tasks',
+      'Acme/app#21': 'tasks',
+      'Acme/app#22': 'tasks',
+    },
+  );
+  expect(placed.offMap?.prs).toEqual([]);
+  const on = (id: string) => placed.byNode[id]?.review.prs.map((p) => p.key);
+  expect(on('fix')).toEqual(expect.arrayContaining(['Acme/app#11', 'Acme/app#20']));
+  expect(on('tasks')).toContain('Acme/app#21');
+  // Declared on no unit: its files don't bring it back.
+  expect(on('tasks')).not.toContain('Acme/app#22');
+  // Both the open and the merged one say on the section that only their files put them there.
+  const said = (id: string, key: string): string => {
+    const node = snap.stages.flatMap((stage) => stage.nodes).find((n) => n.id === id)!;
+    const rows = buildSectionBrief(withWork(snap, placed), node).groups.flatMap((g) => g.rows);
+    return rows
+      .filter((row) => row.key === key)
+      .flatMap((row) => row.details)
+      .join(' · ');
+  };
+  expect(said('fix', 'Acme/app#11')).toContain('Section taken from most of its changed files');
+  expect(said('tasks', 'Acme/app#21')).toContain('Section taken from most of its changed files');
+  expect(said('fix', 'Acme/app#20')).not.toContain('changed files');
+  // A section set for the whole repository is no guess, so it comes first.
+  const set: Project = {
+    ...base,
+    progress: {
+      basis: 'ticket-count',
+      repositories: { 'Acme/app': 'fix' },
+      notPlaced: 'sections',
+    },
+  };
+  const byDefault = work(set, {}, { 'Acme/app#21': 'tasks' });
+  expect(byDefault.byNode['fix']?.review.prs.map((p) => p.key)).toContain('Acme/app#21');
+  expect(byDefault.byNode['tasks']?.review.prs.map((p) => p.key)).not.toContain('Acme/app#21');
+  // A section the diagram has no card for places nothing.
+  expect(work(sections, {}, { 'Acme/app#21': 'elsewhere' }).offMap?.prs).toHaveLength(2);
 });
 
 it('a loose ticket whose labels were cut short holds the ticket count pending where labels decide its kind', () => {

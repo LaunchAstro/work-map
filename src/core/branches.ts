@@ -5,7 +5,7 @@
 // those files under the section map; shared files and files no section owns are left out. A tie, or no
 // owned file at all, is "not placed" and says so. An entry in branch-exceptions.json wins.
 import { z } from 'zod';
-import { compileSectionMap, ownerOf, type SectionMapFile } from './sections.ts';
+import { compileSectionMap, mostOwned, type SectionMapFile } from './sections.ts';
 
 const repository = z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/);
 const revision = z.string().regex(/^[a-f0-9]{40}$/);
@@ -150,14 +150,8 @@ export function placeBranches(input: {
       const exception = Object.hasOwn(input.exceptions, key) ? input.exceptions[key] : undefined;
       if (exception && (exception.home === 'outside' || onDiagram.has(exception.home)))
         return view(exception.home, `branch exception: ${exception.reason}`);
-      const owned = new Map<string, number>();
-      for (const path of entry.files) {
-        const owner = ownerOf(compiled, path);
-        if (owner && owner !== 'shared') owned.set(owner, (owned.get(owner) ?? 0) + 1);
-      }
-      if (!owned.size) return view(null, 'changes no file a section owns');
-      const most = Math.max(...owned.values());
-      const top = [...owned].filter(([, n]) => n === most).map(([id]) => id);
+      const { sections: top, files: most } = mostOwned(compiled, entry.files);
+      if (!top.length) return view(null, 'changes no file a section owns');
       if (top.length > 1)
         return view(
           null,

@@ -56,3 +56,17 @@ export function ownerOf(map: SectionMap, path: string): string | 'shared' | null
   for (const r of map.rules) if (r.re.test(path) && (!best || r.weight > best.weight)) best = r;
   return best ? (best.box ?? 'shared') : null;
 }
+
+/** The sections owning the most of these files, and how many each owns; none where no section owns one. */
+export function mostOwned(
+  map: SectionMap,
+  files: readonly string[],
+): { readonly sections: readonly string[]; readonly files: number } {
+  const owned = new Map<string, number>();
+  for (const path of files) {
+    const owner = ownerOf(map, path);
+    if (owner && owner !== 'shared') owned.set(owner, (owned.get(owner) ?? 0) + 1);
+  }
+  const most = Math.max(0, ...owned.values());
+  return { sections: [...owned].filter(([, n]) => n === most).map(([id]) => id), files: most };
+}

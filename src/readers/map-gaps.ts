@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { RETRY_MS, TOO_BIG, realSleep } from './page-retry.ts';
 import { z } from 'zod';
-import { compileSectionMap, ownerOf, type SectionMapFile } from '../core/sections.ts';
+import { compileSectionMap, mostOwned, ownerOf, type SectionMapFile } from '../core/sections.ts';
 import { currentMapGapReport, gapCounts, type MapGapReport } from '../core/map-gaps.ts';
 import type { OpenPr } from '../core/work.ts';
 import { MIN_FLOOR } from './github.ts';
@@ -69,6 +69,44 @@ const READ_MS = 5_000;
 /** How often one PR on its own, which cannot be halved, is asked for. */
 const SINGLE_TRIES = 3;
 
+/**
+ * Every file on the default branch, in one REST read and no GraphQL points; null when GitHub cut the list
+ * short or could not give it.
+ */
+export async function readTree(
+  repo: string,
+  run: (args: readonly string[]) => Promise<string>,
+): Promise<ReadonlySet<string> | null> {
+  try {
+    const answer = z
+      .object({
+        truncated: z.literal(false),
+        tree: z.array(z.object({ type: z.string(), path: z.string() })),
+      })
+      .parse(JSON.parse(await run(['api', `repos/${repo}/git/trees/HEAD?recursive=1`])));
+    const paths = answer.tree.filter((entry) => entry.type === 'blob').map((entry) => entry.path);
+    return paths.length ? new Set(paths) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Each PR's section by its changed files, from the last census; a tie or no owned file has none. */
+export function prSectionsByFiles(
+  value: unknown,
+  map: SectionMapFile | null,
+): Readonly<Record<string, string>> {
+  const cache = cacheSchema.safeParse(value);
+  if (!map || !cache.success || cache.data.repo !== map.repo) return {};
+  const compiled = compileSectionMap(map);
+  return Object.fromEntries(
+    Object.entries(cache.data.entries).flatMap(([pr, { files }]) => {
+      const { sections } = mostOwned(compiled, files);
+      return sections.length === 1 ? [[pr, sections[0]!]] : [];
+    }),
+  );
+}
+
 /** Complete PR-file census for the section map's repository, without inference or publication effects.
  * The caller must also bound its read transport; this reader permits `budgetMs` overall (45 seconds unless
  * the Sync gives it longer, so a first census finishes in one press).
@@ -83,6 +121,8 @@ export async function refreshMapGaps(input: {
   readonly previousReport?: unknown;
   readonly clock?: () => number;
   readonly budgetMs?: number;
+  /** The default branch's files, when read: an unowned path it does not hold is no gap in the map. */
+  readonly tracked?: ReadonlySet<string> | null;
   /** Waits before a batch GitHub answered 502 for, or was slow over, is read again; real time by default. */
   readonly sleep?: (ms: number) => Promise<void>;
   /** PRs read so far and PRs expected, after each batch. */
@@ -341,9 +381,16 @@ export async function refreshMapGaps(input: {
     if (clock() > deadline) throw new Error('deadline');
     input.progress?.(prsRead, unique.size);
     const gaps = new Set<string>();
+    const waiting = new Set<string>();
+    const gone = new Set<string>();
     for (const pr of prs)
-      for (const file of entries[pr.key]!.files)
-        if (ownerOf(sectionMap, file) === null) gaps.add(file);
+      for (const file of entries[pr.key]!.files) {
+        if (ownerOf(sectionMap, file) !== null) continue;
+        if (!input.tracked || input.tracked.has(file)) gaps.add(file);
+        else if (pr.state === 'MERGED') gone.add(file);
+        else waiting.add(file);
+      }
+    const removed = [...gone].filter((file) => !waiting.has(file)).length;
     const current = { at: checkedAt, ...gapCounts(gaps.size) };
     return {
       cache,
@@ -354,8 +401,15 @@ export async function refreshMapGaps(input: {
         checkedAt,
         ...current,
         complete: true,
-        reason:
+        reason: [
           'Complete changed-file census of tracked merged and open PRs in the mapped repository',
+          ...(waiting.size
+            ? [`${waiting.size} more ${waiting.size === 1 ? 'is' : 'are'} only in open PRs`]
+            : []),
+          ...(removed
+            ? [`${removed} more ${removed === 1 ? 'was' : 'were'} deleted or renamed since`]
+            : []),
+        ].join('; '),
         prsExpected: prs.length,
         prsRead,
         lastKnown: current,
