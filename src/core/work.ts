@@ -612,8 +612,9 @@ export function buildWork(input: {
               ...(input.trackedMergedPrs ?? []).map((p) => ({ p, state: 'MERGED' as const })),
             ]
               .filter(({ p }) => {
+                // Null is a PR that says it is outside; the word comes from its own line or its ticket.
                 const box = placePr(p).box;
-                return box !== null && !(box !== undefined && boxes.has(box));
+                return box !== null && box !== 'outside' && !(box !== undefined && boxes.has(box));
               })
               .map(({ p, state }) => ({ key: p.key, title: p.title, url: p.url, state })),
             // As ticket progress holds a section whose labels were cut short (#88): a hidden label can
