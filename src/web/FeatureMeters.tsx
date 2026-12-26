@@ -5,30 +5,23 @@ import {
   featureFace,
   featuresCountable,
   featureWords,
+  statusWords,
   type FeatureSummary,
 } from './feature-summary.ts';
 
 export function FeatureMeters({ counts: c }: { counts: FeatureSummary }): ReactNode {
-  // A full bar would say finished while a ticket still waits to be sorted.
+  // A full bar would say finished while an open ticket still waits to be sorted.
   const pct =
     c && featuresCountable(c)
-      ? Math.min(c.unknown ? 99 : 100, (100 * c.completed) / c.total)
+      ? Math.min(c.unknownOpen ? 99 : 100, (100 * c.completed) / c.total)
       : undefined;
   const open = c ? c.major + c.minor + c.unclassified : 0;
   return (
     <>
+      <strong className="feature-status">{statusWords(c)}</strong>
       <div className="feature-row">
         <div className="bar-title">Features</div>
-        <span
-          title={
-            featureWords(c) +
-            (c?.unknown
-              ? '\nNot sorted yet: no label says whether it is a feature, a bug or something else, so it is not counted.'
-              : '')
-          }
-        >
-          {featureFace(c)}
-        </span>
+        <span title={featureWords(c)}>{featureFace(c)}</span>
         {pct !== undefined ? (
           <div
             className="bar"
@@ -45,7 +38,7 @@ export function FeatureMeters({ counts: c }: { counts: FeatureSummary }): ReactN
         ) : null}
       </div>
       <div className="feature-row">
-        <div className="bar-title">Open bugs</div>
+        <div className="bar-title">Bugs</div>
         <span>{bugWords(c)}</span>
         <div className="bar" data-pending={c ? 'no' : 'yes'} aria-hidden="true">
           {c && open > 0 ? (
@@ -66,6 +59,14 @@ export function FeatureMeters({ counts: c }: { counts: FeatureSummary }): ReactN
           ) : null}
         </div>
       </div>
+      {c?.otherOpen ? (
+        <div className="feature-row">
+          <div className="bar-title">Other jobs</div>
+          <span title="Open tickets that are neither a feature nor a bug: tidying, tests, documents">
+            {c.otherOpen} open
+          </span>
+        </div>
+      ) : null}
     </>
   );
 }

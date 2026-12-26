@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { featureSummary, featureWords, bugWords } from './feature-summary.ts';
+import { featureSummary, featureWords, bugWords, statusWords } from './feature-summary.ts';
 import { currentSpecProgress, type SpecProgress } from '../core/spec-progress.ts';
 import type { NodeView, Snapshot } from '../core/contract.ts';
 import type { SectionWork } from '../core/work.ts';
@@ -348,7 +348,11 @@ export function buildSectionBrief(
       ...(ticketProgress
         ? [
             ...(features !== undefined
-              ? ['Features · ' + featureWords(features), 'Open bugs · ' + bugWords(features)]
+              ? [
+                  statusWords(features),
+                  'Features · ' + featureWords(features),
+                  'Bugs · ' + bugWords(features),
+                ]
               : [`Ticket completion: ${ticketWords(ticketCount)}`]),
             `Issue census: ${ticketProgress.at ? stamp(ticketProgress.at) : 'pending'}; ${ticketProgress.complete ? 'complete' : 'incomplete'}; unplaced ${ticketProgress.unplaced.length}; missing ${ticketProgress.missing.length}`,
             'Ticket closure does not establish reviewed, merged, deployed or live scope.',

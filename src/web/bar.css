@@ -99,6 +99,12 @@
   color: #fff;
 }
 
+.feature-status {
+  color: var(--ink);
+  font: 600 13px/1.3 var(--font-sans);
+  text-transform: none;
+  letter-spacing: normal;
+}
 .feature-row {
   display: flex;
   flex-wrap: wrap;
