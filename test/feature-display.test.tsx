@@ -199,7 +199,9 @@ it('draws the bar until the tickets not sorted yet are more than half as many as
     expect(row?.querySelector('span')?.getAttribute('title')).toContain(
       `${count} tickets not sorted yet, ${count} of them closed`,
     );
-    expect(row?.querySelector('[role="meter"]')?.getAttribute('aria-valuenow') ?? '100').toBe('100');
+    expect(row?.querySelector('[role="meter"]')?.getAttribute('aria-valuenow') ?? '100').toBe(
+      '100',
+    );
     expect(row?.querySelectorAll('[role="meter"]')).toHaveLength(meters);
   }
 });
