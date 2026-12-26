@@ -37,7 +37,7 @@ const RANGE_WORDS: Readonly<Record<MergeRange, readonly [short: string, long: st
   '30d': ['30D', '30 days'],
   all: ['ALL', 'All time'],
 };
-const EACH = { hour: 'Hourly', day: 'Daily', week: 'Weekly' } as const;
+const EACH = { hour: 'Hourly', day: 'Daily', month: 'Monthly' } as const;
 /** At most this many labels under the bars, so they never run into each other. */
 const MOST_LABELS = 12;
 const MISSING_WORDS: Readonly<Record<MissingLabel, string>> = {
