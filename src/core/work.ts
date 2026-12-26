@@ -151,17 +151,21 @@ interface PrPlacementInput {
   prFiles?: Readonly<Record<string, string>> | undefined;
 }
 
+/** Where a PR sits, whether that was worked out rather than stated, and whether only its files say it. */
+interface PrPlace {
+  readonly box: string | undefined | null;
+  readonly inferred: boolean;
+  readonly byFiles: boolean;
+}
+
 /**
  * A PR follows its section, units, own section map, named tickets, lane, history,
- * prose links, changed files and repository default, in that order.
+ * prose links, repository default and changed files, in that order.
  * Shared with ticket progress, which places tickets by the PR that closed them (#191).
  */
 export function prPlacer(
   input: PrPlacementInput,
-): (
-  p: OpenPr,
-  placement: (ticket: string) => string | null,
-) => { box: string | undefined | null; inferred: boolean } {
+): (p: OpenPr, placement: (ticket: string) => string | null) => PrPlace {
   const { project, plan } = input;
   const boxes = new Set(input.nodes.map((n) => n.id));
   const owner = new Map(input.nodes.flatMap((n) => n.units.map((u) => [u.id, n.id] as const)));
@@ -203,25 +207,28 @@ export function prPlacer(
         .filter((key) => !prKeys.has(key) || !isIssue(key))
         .flatMap((k) => placement(k) ?? []),
     );
-    const byFiles = input.prFiles?.[p.key];
     const repositoryDefault =
       project.progress?.basis === 'ticket-count'
         ? project.progress.repositories[repository]
         : undefined;
+    const known =
+      section ??
+      unitBox ??
+      (ref.outside
+        ? null
+        : (own ??
+          issuePlace ??
+          input.prLanes?.[p.key] ??
+          fallback ??
+          (prose.size === 1 ? [...prose][0] : undefined) ??
+          repositoryDefault));
+    // Only a guess, so everything said or set comes first.
+    const files = known === undefined ? input.prFiles?.[p.key] : undefined;
+    const guess = files !== undefined && boxes.has(files) ? files : undefined;
     return {
-      box:
-        section ??
-        unitBox ??
-        (ref.outside
-          ? null
-          : (own ??
-            issuePlace ??
-            input.prLanes?.[p.key] ??
-            fallback ??
-            (prose.size === 1 ? [...prose][0] : undefined) ??
-            (byFiles && boxes.has(byFiles) ? byFiles : undefined) ??
-            repositoryDefault)),
+      box: known === undefined ? guess : known,
       inferred: !section && !unitBox,
+      byFiles: guess !== undefined,
     };
   };
 }
@@ -330,8 +337,7 @@ export function buildWork(input: {
     return !sections || (sections.size === 1 && sections.has(box));
   };
   const place = prPlacer(input);
-  const placePr = (p: OpenPr): { box: string | undefined | null; inferred: boolean } =>
-    place(p, prPlacement);
+  const placePr = (p: OpenPr): PrPlace => place(p, prPlacement);
   const byNode: Record<string, SectionWork> = {};
   const wires: Wire[] = [];
   /** Native links plus the keys in a "Blocked by" section of the body. */
@@ -506,6 +512,9 @@ export function buildWork(input: {
       (p) =>
         !(input.trackedMergedPrs ?? []).some((t) => t.key === `${project.productRepo}#${p.number}`),
     );
+    const guessed = new Set(
+      [...open, ...tracked].filter((p) => placePr(p).byFiles).map((p) => p.key),
+    );
     const review = reviewView(
       [
         ...tracked,
@@ -521,7 +530,10 @@ export function buildWork(input: {
           state: 'MERGED' as const,
           labels: p.labels,
         })),
-      ].map((p) => reviewPr(p, project.reviewReceiptAuthors ?? [], project.reviewDebtLabels)),
+      ].map((p) => {
+        const row = reviewPr(p, project.reviewReceiptAuthors ?? [], project.reviewDebtLabels);
+        return guessed.has(p.key) ? Object.assign(row, { placedByFiles: true as const }) : row;
+      }),
       input.complete,
     );
     // Documentation is build work only in a configured planning section.

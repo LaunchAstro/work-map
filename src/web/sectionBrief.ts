@@ -32,6 +32,7 @@ export type SectionBrief = {
 
 const references = (links: readonly (BriefLink & { readonly key: string })[]): BriefRow[] =>
   links.map((link) => ({ ...link, details: [], links: [] }));
+const BY_FILES = 'Section taken from most of its changed files';
 const prRow = (pr: SectionWork['review']['prs'][number]): BriefRow => ({
   key: pr.key,
   title: pr.title,
@@ -39,6 +40,7 @@ const prRow = (pr: SectionWork['review']['prs'][number]): BriefRow => ({
   details: [
     pr.state === 'MERGED' ? 'Merged' : 'Open',
     pr.reason,
+    ...(pr.placedByFiles ? [BY_FILES] : []),
     ...(pr.labels.length ? [`Labels: ${pr.labels.join(', ')}`] : []),
   ],
   links: pr.receiptUrl ? [{ title: 'Review receipt', url: pr.receiptUrl }] : [],
@@ -241,7 +243,11 @@ export function buildSectionBrief(
           url: pr.url,
           details: [
             review?.reason ?? 'Review evidence not recorded',
-            ...(pr.inferred ? ['Section placement inferred'] : []),
+            ...(review?.placedByFiles
+              ? [BY_FILES]
+              : pr.inferred
+                ? ['Section placement inferred']
+                : []),
           ],
           links: review?.receiptUrl ? [{ title: 'Review receipt', url: review.receiptUrl }] : [],
         };

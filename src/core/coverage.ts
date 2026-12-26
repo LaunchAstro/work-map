@@ -29,6 +29,8 @@ export interface ReviewPr {
   readonly reason: string;
   readonly labels: readonly string[];
   readonly changedLines: number | null;
+  /** Nothing states this PR's section: it is the one owning most of its changed files. */
+  readonly placedByFiles?: true;
 }
 export interface ReviewView {
   readonly denominator: 'tracked PR code changes';
