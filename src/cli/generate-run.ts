@@ -4,7 +4,7 @@ import { seatGaugePlacements } from '../core/seat-gauge.ts';
 import { buildLoadingBay, SEAT_GAUGE_PENDING } from '../core/loading-bay.ts';
 import { VersionSitesSchema, currentVersions, type VersionSite } from '../core/versions.ts';
 import { failedVersions, refreshVersions } from '../readers/versions.ts';
-import { refreshMapGaps } from '../readers/map-gaps.ts';
+import { prSectionsByFiles, readTree, refreshMapGaps } from '../readers/map-gaps.ts';
 import { DEFAULT_COMPARE_CAP, refreshBranches } from '../readers/branches.ts';
 import { placeBranches, readBranchCache } from '../core/branches.ts';
 import { currentMapGapReport, mapGapCollectionFailure } from '../core/map-gaps.ts';
@@ -340,6 +340,10 @@ function prepareSnapshot(
       {},
     ),
     prLanes,
+    prFiles: prSectionsByFiles(
+      readJson<unknown>(join(data, 'map-gap-cache.json'), null),
+      sectionMap,
+    ),
     maps,
     ...ownedSectionsOf(sectionMap),
     specDocuments: workCache.specDocuments,
@@ -519,6 +523,9 @@ async function refreshExtras(work: WorkCache, tagged: (reader: string) => GhRun)
         previousCache: readJson<unknown>(join(data, 'map-gap-cache.json'), null),
         previousReport: previousGapReport,
         budgetMs: mapGapBudget(),
+        tracked: await readTree(map.repo, (args) =>
+          tagged('mapGaps')(args, 15_000, 16 * 1024 * 1024),
+        ),
         progress: (read, expected) => syncProgress('map-gaps', read, expected),
       });
       writeAtomic('map-gap-cache.json', gaps.cache);

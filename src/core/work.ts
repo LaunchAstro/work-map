@@ -147,11 +147,13 @@ interface PrPlacementInput {
   maps?: Readonly<Record<string, string>>;
   prs?: readonly OpenPr[];
   trackedMergedPrs?: readonly OpenPr[];
+  /** The section owning most of a PR's changed files, by PR; a tie or no owned file has no entry. */
+  prFiles?: Readonly<Record<string, string>> | undefined;
 }
 
 /**
  * A PR follows its section, units, own section map, named tickets, lane, history,
- * prose links and repository default, in that order.
+ * prose links, changed files and repository default, in that order.
  * Shared with ticket progress, which places tickets by the PR that closed them (#191).
  */
 export function prPlacer(
@@ -201,6 +203,7 @@ export function prPlacer(
         .filter((key) => !prKeys.has(key) || !isIssue(key))
         .flatMap((k) => placement(k) ?? []),
     );
+    const byFiles = input.prFiles?.[p.key];
     const repositoryDefault =
       project.progress?.basis === 'ticket-count'
         ? project.progress.repositories[repository]
@@ -216,6 +219,7 @@ export function prPlacer(
             input.prLanes?.[p.key] ??
             fallback ??
             (prose.size === 1 ? [...prose][0] : undefined) ??
+            (byFiles && boxes.has(byFiles) ? byFiles : undefined) ??
             repositoryDefault)),
       inferred: !section && !unitBox,
     };
@@ -279,6 +283,7 @@ export function buildWork(input: {
   trackedMergedPrs?: readonly OpenPr[];
   openEstimates?: Readonly<Record<string, OpenScopeEstimate>>;
   prLanes?: Readonly<Record<string, string>>;
+  prFiles?: Readonly<Record<string, string>> | undefined;
   maps: Readonly<Record<string, string>>;
   /** Sections that own at least one path glob in the section map; absent without a section map. */
   ownedSections?: readonly string[];

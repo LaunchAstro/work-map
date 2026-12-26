@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { refreshMapGaps } from '../src/readers/map-gaps.ts';
+import { readTree, refreshMapGaps } from '../src/readers/map-gaps.ts';
 import { previousMapGapReport } from './previous-screen.ts';
 
 const head = 'a'.repeat(40);
@@ -64,6 +64,62 @@ it('counts unique gap paths and repo-qualified PRs from a complete mapped-repo i
   expect(result.cache.entries['Demo/product#1']).toMatchObject({ head, base });
   expect(result.cache.entries['Demo/product#1']?.files).toHaveLength(3);
   expect(previousMapGapReport(result.report)).toBe(true);
+});
+
+it('counts a merged file only while the default branch holds it, and says where the others went', async () => {
+  const reader = async (args: readonly string[]): Promise<string> =>
+    args[1] === 'rate_limit'
+      ? limits
+      : response(args, {
+          1: { headRefOid: head, baseRefOid: base, files: files(['here.ts', 'gone.ts', 'src/a']) },
+          2: { headRefOid: head, baseRefOid: base, files: files(['new.ts', 'gone.ts', 'here.ts']) },
+        });
+  const input = {
+    map,
+    prs: [
+      { ...pr(1), state: 'MERGED' as const },
+      { ...pr(2), state: 'OPEN' as const },
+    ],
+    inventoryComplete: true,
+    run: reader,
+    now,
+  };
+  const { report } = await refreshMapGaps({ ...input, tracked: new Set(['here.ts', 'src/a']) });
+  expect(report).toMatchObject({ complete: true, gapFiles: 1 });
+  expect(report.reason).toContain('2 more are only in open PRs');
+  expect(report.reason).not.toContain('deleted or renamed');
+  expect(previousMapGapReport(report)).toBe(true);
+  const merged = await refreshMapGaps({
+    ...input,
+    prs: [input.prs[0]!],
+    tracked: new Set(['here.ts', 'src/a']),
+  });
+  expect(merged.report.reason).toContain('1 more was deleted or renamed since');
+  // Without the branch's file list nothing is guessed: every unowned path counts, as before.
+  expect((await refreshMapGaps(input)).report.gapFiles).toBe(3);
+});
+
+it('reads the default branch file list, and refuses one GitHub cut short or could not give', async () => {
+  const asked: string[] = [];
+  const answer = (value: unknown) => async (args: readonly string[]) => {
+    asked.push(args.join(' '));
+    return JSON.stringify(value);
+  };
+  const tree = [
+    { type: 'blob', path: 'src/a.ts' },
+    { type: 'tree', path: 'src' },
+  ];
+  expect(await readTree('Demo/product', answer({ truncated: false, tree }))).toEqual(
+    new Set(['src/a.ts']),
+  );
+  expect(asked[0]).toContain('repos/Demo/product/git/trees/HEAD?recursive=1');
+  expect(await readTree('Demo/product', answer({ truncated: true, tree }))).toBeNull();
+  expect(await readTree('Demo/product', answer({ truncated: false, tree: [] }))).toBeNull();
+  expect(
+    await readTree('Demo/product', async () => {
+      throw new Error('502');
+    }),
+  ).toBeNull();
 });
 
 it('follows all file pages instead of pretending the first hundred is complete', async () => {

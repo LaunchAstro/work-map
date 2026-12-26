@@ -93,8 +93,13 @@ const tickets: TicketProgress = {
   reason: null,
   unplaced: [{ ...ticket, state: 'OPEN', stateReason: null, section: null, mapping: 'none' }],
 };
-const work = (project: Project, issues: Parameters<typeof buildWork>[0]['issues'] = {}) =>
+const work = (
+  project: Project,
+  issues: Parameters<typeof buildWork>[0]['issues'] = {},
+  prFiles?: Readonly<Record<string, string>>,
+) =>
   buildWork({
+    prFiles,
     project,
     ticketProgress: tickets,
     plan,
@@ -163,6 +168,27 @@ it('lists open and merged PRs no section places, leaving out PRs declared outsid
   ]);
   // Without the setting the work view keeps its old shape exactly.
   expect(work(base)).not.toHaveProperty('offMap');
+});
+
+it('a PR nothing else places takes the section owning most of its files, and its own words still win', () => {
+  const placed = work(
+    sections,
+    {},
+    {
+      'Acme/app#11': 'fix',
+      'Acme/app#20': 'tasks',
+      'Acme/app#21': 'tasks',
+      'Acme/app#22': 'tasks',
+    },
+  );
+  expect(placed.offMap?.prs).toEqual([]);
+  const on = (id: string) => placed.byNode[id]?.review.prs.map((p) => p.key);
+  expect(on('fix')).toEqual(expect.arrayContaining(['Acme/app#11', 'Acme/app#20']));
+  expect(on('tasks')).toContain('Acme/app#21');
+  // Declared on no unit: its files don't bring it back.
+  expect(on('tasks')).not.toContain('Acme/app#22');
+  // A section the diagram has no card for places nothing.
+  expect(work(sections, {}, { 'Acme/app#21': 'elsewhere' }).offMap?.prs).toHaveLength(2);
 });
 
 it('a loose ticket whose labels were cut short holds the ticket count pending where labels decide its kind', () => {
