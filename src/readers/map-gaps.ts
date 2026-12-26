@@ -64,6 +64,10 @@ const answerSchema = z.object({
 });
 type QueryNode = NonNullable<z.infer<typeof answerSchema>['data']['repository'][string]>;
 type FilePage = NonNullable<QueryNode['files']>;
+/** How long one read may take before it counts as too big. */
+const READ_MS = 5_000;
+/** How often one PR on its own, which cannot be halved, is asked for. */
+const SINGLE_TRIES = 3;
 
 /** Complete PR-file census for the section map's repository, without inference or publication effects.
  * The caller must also bound its read transport; this reader permits `budgetMs` overall (45 seconds unless
@@ -79,7 +83,7 @@ export async function refreshMapGaps(input: {
   readonly previousReport?: unknown;
   readonly clock?: () => number;
   readonly budgetMs?: number;
-  /** Waits before a batch GitHub answered 502 for is read again in halves; real time by default. */
+  /** Waits before a batch GitHub answered 502 for, or was slow over, is read again; real time by default. */
   readonly sleep?: (ms: number) => Promise<void>;
   /** PRs read so far and PRs expected, after each batch. */
   readonly progress?: (read: number, expected: number) => void;
@@ -152,12 +156,13 @@ export async function refreshMapGaps(input: {
     return pending('PR inventory is incomplete or lacks exact revisions; map gaps are pending');
   let remaining = 0;
   const checkedRead = async (args: readonly string[]): Promise<string> => {
-    const milliseconds = Math.floor(Math.min(5000, deadline - clock()));
+    const left = deadline - clock();
+    const milliseconds = Math.floor(Math.min(READ_MS, left));
     if (milliseconds <= 0) throw new Error('deadline');
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('deadline')), milliseconds);
+        timer = setTimeout(() => reject(new Error('timed out')), milliseconds);
       });
       const result = await Promise.race([
         timeout,
@@ -165,6 +170,10 @@ export async function refreshMapGaps(input: {
       ]);
       if (clock() >= deadline) throw new Error('deadline');
       return result;
+    } catch (error) {
+      // A read cut short by the census's own end is not too big, and there is no time to ask again.
+      if (left <= READ_MS) throw new Error('deadline', { cause: error });
+      throw error;
     } finally {
       clearTimeout(timer);
     }
@@ -205,21 +214,25 @@ export async function refreshMapGaps(input: {
     return result.data.repository;
   };
   /**
-   * RELAYKICK1332: a batch GitHub answers 502 for is too big to build in time; read it again as two
-   * halves after a short wait, down to one PR, keeping what each half returns (page-retry.ts).
+   * A batch GitHub answers 502 for, or is slow to answer, is too big to build in time; read it again as
+   * two halves after a short wait, down to one PR, keeping what each half returns (page-retry.ts). One PR
+   * is asked for again as it is, up to SINGLE_TRIES.
    */
   const query = async (
     prs: readonly Pr[],
     fileKeys: ReadonlySet<string>,
     cursors: ReadonlyMap<string, string> = new Map(),
     attempt = 0,
+    tries = 1,
   ): Promise<Awaited<ReturnType<typeof queryOnce>>> => {
     try {
       return await queryOnce(prs, fileKeys, cursors);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (!TOO_BIG.test(message) || prs.length <= 1) throw error;
+      const single = prs.length <= 1;
+      if (!TOO_BIG.test(message) || (single && tries >= SINGLE_TRIES)) throw error;
       await (input.sleep ?? realSleep)(Math.min(RETRY_MS * 2 ** attempt, 8_000));
+      if (single) return await query(prs, fileKeys, cursors, attempt + 1, tries + 1);
       const half = Math.ceil(prs.length / 2);
       const first = await query(prs.slice(0, half), fileKeys, cursors, attempt + 1);
       const second = await query(prs.slice(half), fileKeys, cursors, attempt + 1);
