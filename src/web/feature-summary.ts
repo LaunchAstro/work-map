@@ -7,6 +7,8 @@ export type FeatureSummary =
   | (ReturnType<typeof featureCounts> & {
       /** Merged PRs of the scope, or null when they were not all read. */
       merged: number | null;
+      /** Whether any PR, open or merged and in any repository, stands here; null when not all were read. */
+      touched: boolean | null;
     })
   | null;
 
@@ -28,6 +30,17 @@ function mergedPrs(snapshot: Snapshot, ids: readonly string[] | null): number | 
     }
   }
   return keys.size;
+}
+
+/** Whether work has begun on any section of the scope, whatever the PR's state or repository. */
+function anyPr(snapshot: Snapshot, ids: readonly string[] | null): boolean | null {
+  const work = snapshot.work;
+  if (!work) return null;
+  const scope = ids ?? snapshot.stages.flatMap((stage) => stage.nodes.map((node) => node.id));
+  const reviews = scope.map((id) => work.byNode[id]?.review);
+  if (reviews.some((review) => review?.prs.length)) return true;
+  const read = work.complete && !work.error && reviews.every((review) => review?.complete);
+  return read && scope.length ? false : null;
 }
 
 export function featureSummary(
@@ -54,6 +67,7 @@ export function featureSummary(
   return {
     ...result,
     merged: mergedPrs(snapshot, ids),
+    touched: anyPr(snapshot, ids),
   };
 }
 
@@ -72,7 +86,7 @@ export function statusWords(c: FeatureSummary): string {
   const left = c.total - c.completed;
   const fixing = c.major + c.minor + c.unclassified + c.otherOpen;
   if (left) {
-    if (!c.completed && c.merged === 0) return 'Not started';
+    if (!c.completed && c.touched === false) return 'Not started';
     return `${count(left, 'feature')} left to build`;
   }
   if (c.unknownOpen) return `${count(c.unknownOpen, 'ticket')} to sort before we know`;
