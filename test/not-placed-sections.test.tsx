@@ -171,6 +171,56 @@ it('lists open and merged PRs no section places, leaving out PRs declared outsid
   expect(work(base)).not.toHaveProperty('offMap');
 });
 
+it('leaves out a PR its own section map line or its ticket puts outside', () => {
+  const off = (maps: Readonly<Record<string, string>>, issueKeys: string[]) =>
+    buildWork({
+      project: sections,
+      ticketProgress: {
+        ...tickets,
+        outside: [
+          {
+            key: 'Acme/app#8',
+            title: 'Outside ticket',
+            url: 'https://github.com/Acme/app/issues/8',
+            state: 'OPEN',
+            stateReason: null,
+            section: 'outside',
+            mapping: 'set',
+          },
+        ],
+      },
+      plan,
+      nodes: snap.stages.flatMap((s) => s.nodes),
+      issues: {
+        'Acme/app#8': {
+          key: 'Acme/app#8',
+          title: 'Outside ticket',
+          body: '',
+          url: 'https://github.com/Acme/app/issues/8',
+          state: 'OPEN',
+          stateReason: null,
+          parent: null,
+          labels: [],
+          blockedBy: [],
+          contextComplete: true,
+        },
+      },
+      prs: open,
+      trackedMergedPrs: [merged[0]!, { ...merged[1]!, issueKeys }, merged[2]!],
+      maps,
+      at,
+      complete: true,
+      error: null,
+    }).offMap?.prs.map((p) => p.key);
+  // Nothing places either: both are listed.
+  expect(off({}, [])).toEqual(['Acme/app#11', 'Acme/app#21']);
+  // Its own line, for an open PR and for a merged one.
+  expect(off({ 'Acme/app#11': 'outside' }, [])).toEqual(['Acme/app#21']);
+  expect(off({ 'Acme/app#21': 'outside' }, [])).toEqual(['Acme/app#11']);
+  // The ticket it closes sits outside.
+  expect(off({}, ['Acme/app#8'])).toEqual(['Acme/app#11']);
+});
+
 it('a PR nothing else places takes the section owning most of its files, and its own words still win', () => {
   const placed = work(
     sections,
