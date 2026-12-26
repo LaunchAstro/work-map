@@ -178,6 +178,27 @@ describe('the branch read on Sync', () => {
     expect(html).toContain('2 branches left unread');
     expect(html).toContain('1 compare');
   });
+
+  it("stops when the Sync's time runs out, so a slow read never costs the whole Sync", async () => {
+    let time = 0;
+    const gh = github(branches, compares);
+    const input = {
+      repo,
+      run: async (args: readonly string[]): Promise<string> => {
+        if (args[1]?.includes('/compare/')) time += 10_000;
+        return gh.run(args);
+      },
+      previous: null,
+      cap: 200,
+      now,
+      clock: () => time,
+      stopAt: 15_000,
+    };
+    const read = await refreshBranches(input);
+    expect(gh.compares()).toBe(2);
+    expect(Object.keys(read.entries)).toEqual(['feat/a', 'feat/b']);
+    expect(read.unread).toEqual(['merged']);
+  });
 });
 
 describe('what the page shows', () => {
