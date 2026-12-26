@@ -1,0 +1,58 @@
+{
+  "schema": "repo-map/1",
+  "about": "Every tracked path belongs to one section, to shared, or to no one. The matching glob with the most literal characters owns a path; on a tie the earlier rule wins (shared first, then sections in this order). The Work Map reads this file. Check with Code Factory's repo-map tool: repo-map check --base origin/main.",
+  "shared": [
+    "*.md",
+    "LICENSE",
+    "docs/**",
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "tsconfig*.json",
+    ".gitignore",
+    ".node-version",
+    ".prettierrc",
+    ".prettierignore",
+    ".github/ISSUE_TEMPLATE/**",
+    ".github/pull_request_template.md"
+  ],
+  "tests": ["test/**"],
+  "sections": [
+    {
+      "id": "collect",
+      "title": "Collectors and Sync",
+      "does": "Reading GitHub, the project's settings and the repositories' own map files into the data folder, the Sync button's run, the local server and the install scripts.",
+      "paths": ["src/cli/**", "src/readers/**", "src/core/sync*.ts", "ops/**"]
+    },
+    {
+      "id": "model",
+      "title": "Map model",
+      "does": "Turning what the collectors read into the snapshot: sections, ticket placement and counts, bugs, PRs, map gaps, plans and site versions.",
+      "paths": ["src/core/**"]
+    },
+    {
+      "id": "page",
+      "title": "Map page",
+      "does": "The browser page: the diagram, cards, callouts, header, Sync button, styles and icons.",
+      "paths": ["src/web/**", "index.html", "public/**", "vite.config.ts"]
+    },
+    {
+      "id": "checks",
+      "title": "Tests and checks",
+      "does": "The test suite, its fixtures, the browser checks, lint and the pull request workflow.",
+      "paths": [
+        "test/**",
+        "scripts/**",
+        "vitest.config.ts",
+        ".oxlintrc.json",
+        ".github/workflows/**"
+      ]
+    },
+    {
+      "id": "demo",
+      "title": "Demo project",
+      "does": "Kettle, the made-up tea shop: a demo project's settings and seed data, so the map runs without a real project.",
+      "paths": ["examples/**"]
+    }
+  ]
+}
