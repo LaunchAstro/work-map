@@ -51,6 +51,9 @@ function formats(display: TimeDisplay) {
     hour: zoned({ hour: 'numeric' }),
     clock: zoned({ hour: 'numeric', minute: '2-digit' }),
     date: zoned({ year: 'numeric', month: 'numeric', day: 'numeric' }),
+    day: zoned({ day: 'numeric', month: 'short' }),
+    month: zoned({ month: 'short' }),
+    monthYear: zoned({ month: 'long', year: 'numeric' }),
     // Plain digits whatever the locale, for reading the clock back.
     clockParts: new Intl.DateTimeFormat('en-US', {
       timeZone: display.timeZone,
@@ -107,6 +110,19 @@ export function hourStart(at: number): number {
   return start;
 }
 
+/**
+ * The first moment of the map zone's day that holds this moment. Daylight saving can shorten or lengthen
+ * the day, or skip midnight itself.
+ */
+export function dayStart(at: number): number {
+  const { hour, minute, second } = clock(at);
+  let start = Math.floor(at / 1000) * 1000 - (hour * 3600 + minute * 60 + second) * 1000;
+  // The clock moved between midnight and now: the count above lands in the day before, or after midnight.
+  for (let step = 0; step < 8 && !sameDay(start, at); step++) start += 15 * 60_000;
+  for (let step = 0; step < 8 && sameDay(start - 1, at); step++) start -= 15 * 60_000;
+  return start;
+}
+
 /** For example "14 Oct, 12:40 am". */
 export const shortTime = (at: string): string => shown.short.format(new Date(at));
 /** Whether two moments fall on the same date in the map's zone, year included. */
@@ -114,6 +130,11 @@ export const sameDay = (a: number, b: number): boolean =>
   shown.date.format(a) === shown.date.format(b);
 /** For example "1 pm": a merge-chart bar's starting hour (#257). */
 export const hourLabel = (at: string): string => shown.hour.format(new Date(at));
+/** For example "26 Dec": a merge-chart bar's day. */
+export const dayLabel = (at: string): string => shown.day.format(new Date(at));
+/** For example "Dec", and in full "December 2026": a merge-chart bar's month. */
+export const monthLabel = (at: string): string => shown.month.format(new Date(at));
+export const monthName = (at: string): string => shown.monthYear.format(new Date(at));
 /** For example "1:00 pm – 1:30 pm". */
 export const hourSpan = (from: string, to: string): string =>
   `${shown.clock.format(new Date(from))} – ${shown.clock.format(new Date(to))}`;

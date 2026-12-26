@@ -150,6 +150,19 @@
   color: var(--ink);
   font-weight: 600;
 }
+/* Folds the panel away, so only this row stands above the map. */
+.strip-tabs .strip-fold {
+  margin-left: auto;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.strip[data-folded='yes'] {
+  padding-bottom: 0;
+}
+.strip[data-folded='yes'] .strip-tabs {
+  border-bottom: 0;
+}
 .overview-panel {
   min-height: 122px;
   display: grid;

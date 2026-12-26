@@ -88,3 +88,18 @@ export function ticketWords(counts: TicketCounts | undefined, bugs = false): str
   const unknown = counts.unknown ? ` · ${counts.unknown} closure unknown` : '';
   return `${completion} · ${direct.open} open${asideWords({ ...counts, audited: 0 })}${unknown}`;
 }
+
+const grouped = (value: number): string => value.toLocaleString('en-AU');
+
+/** The whole map's tickets after a Sync, for a reader who knows none of the map's own terms. */
+export function ticketDoneWords(counts: TicketCounts): string {
+  if (!counts.total) return 'No tickets on the map';
+  return [
+    `${grouped(counts.completed)} of ${grouped(counts.total)} tickets done`,
+    `${grouped(directCounts(counts).open)} open`,
+    counts.absorbed ? `${grouped(counts.absorbed)} folded into a bigger ticket` : null,
+    counts.dropped ? `${grouped(counts.dropped)} closed without being done, not counted` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}

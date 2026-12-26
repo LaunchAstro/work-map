@@ -262,6 +262,10 @@ describe('the Overview', () => {
         now={Date.parse(at) + 60_000}
         statsTab="merges"
         setStatsTab={() => {}}
+        folded={false}
+        setFolded={() => {}}
+        range="12h"
+        setRange={() => {}}
         setTip={() => {}}
         tip={null}
         showTip={() => {}}

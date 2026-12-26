@@ -79,6 +79,8 @@ it('counts direct feature closures once, excluding dropped links, chores and que
     unclassified: 0,
     unknown: 3,
     unknownCompleted: 0,
+    unknownOpen: 2,
+    otherOpen: 1,
   });
 });
 
@@ -100,6 +102,8 @@ it('counts only open bugs and never guesses severity from a partial or conflicti
     unclassified: 3,
     unknown: 0,
     unknownCompleted: 0,
+    unknownOpen: 0,
+    otherOpen: 0,
   });
   expect(featureCounts(undefined, progress.bugs?.totals, null).unclassified).toBe(5);
 });
@@ -156,6 +160,8 @@ it('uses reviewed issue keys only for eligible direct work, retaining all exclus
     unclassified: 0,
     unknown: 2,
     unknownCompleted: 0,
+    unknownOpen: 2,
+    otherOpen: 2,
   });
 });
 
@@ -243,5 +249,7 @@ it('types tickets from private key lists, lets an explicit label win and never g
     unclassified: 1,
     unknown: 1,
     unknownCompleted: 0,
+    unknownOpen: 1,
+    otherOpen: 1,
   });
 });

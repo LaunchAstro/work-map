@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// Each map's own view, kept in this browser (#148): zoom and position, theme, the % and Agents toggles
-// and the overview tab, keyed by the map's id. Storage can be missing or blocked (a private window, cleared
+// Each map's own view, kept in this browser (#148): zoom and position, theme, the % and Agents toggles,
+// the overview's tab, whether it is folded and how far back its merges go, keyed by the map's id. Storage can be missing or blocked (a private window, cleared
 // site data), so every read and write is guarded and the map renders the same without it.
 import { z } from 'zod';
 import type { View } from './words.ts';
+import { MERGE_RANGES, type MergeRange } from './activity.ts';
 
 export interface SavedView {
   /** Absent while the map sits at its home view, which follows the window size. */
@@ -13,6 +14,8 @@ export interface SavedView {
   readonly percentages?: boolean | undefined;
   readonly agents?: boolean | undefined;
   readonly tab?: 'scope' | 'merges' | undefined;
+  readonly folded?: boolean | undefined;
+  readonly range?: MergeRange | undefined;
 }
 
 const finite = z.number().refine(Number.isFinite);
@@ -23,6 +26,8 @@ const FIELDS = {
   percentages: z.boolean(),
   agents: z.boolean(),
   tab: z.enum(['scope', 'merges']),
+  folded: z.boolean(),
+  range: z.enum(MERGE_RANGES),
 } as const;
 const HOME = 'work-map:home';
 // Reading `localStorage` itself can throw (a SecurityError where site data is blocked), so the

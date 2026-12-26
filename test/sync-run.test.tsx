@@ -275,7 +275,7 @@ describe('runSync, a plain function (#181)', () => {
     expect(seen[0]).toEqual({ state: 'busy', message: 'Reading GitHub and round context…' });
     expect(final).toEqual({
       state: 'complete',
-      message: 'Ticket census · No mapped tickets · Seat Gauge checked separately',
+      message: 'No tickets on the map · Seat Gauge checked separately',
     });
   });
   it('a site version fault is a warning on a complete Sync, not incomplete (#206)', async () => {
@@ -380,7 +380,7 @@ it('the Sync button sends one guarded request however often it is pressed, and r
     });
     expect(hook.syncState).toEqual({
       state: 'complete',
-      message: 'Ticket census · No mapped tickets · Seat Gauge checked separately',
+      message: 'No tickets on the map · Seat Gauge checked separately',
     });
     expect(fetcher).toHaveBeenCalledTimes(1);
     for (const source of [snap, round, sites]) expect(source.refresh).toHaveBeenCalledTimes(1);

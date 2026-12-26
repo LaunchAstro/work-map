@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { FeatureMeters } from './FeatureMeters.tsx';
-import { featureWords, bugWords, type FeatureSummary } from './feature-summary.ts';
+import { featureWords, bugWords, statusWords, type FeatureSummary } from './feature-summary.ts';
 import type { ReactNode } from 'react';
 import type { NodeView } from '../core/contract.ts';
 import type { CardAgents } from '../core/seat-gauge.ts';
@@ -136,7 +136,7 @@ export function Box(
           ? [`${n.title}, open details`, n.text, ...evidence.lines, evidence.bugs].join(', ')
           : props.features === undefined
             ? `${n.title}, open details`
-            : `${n.title}, open details. Features ${featureWords(props.features)}. Open bugs ${bugWords(props.features)}`
+            : `${n.title}, open details. ${statusWords(props.features)}. Features ${featureWords(props.features)}. Bugs ${bugWords(props.features)}`
       }
       onPointerEnter={props.enter}
       onPointerLeave={props.leave}

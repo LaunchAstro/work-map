@@ -10,6 +10,10 @@ export interface FeatureCounts {
   unclassified: number;
   unknown: number;
   unknownCompleted: number;
+  /** Not sorted yet and still open: work left whose kind nobody has said. */
+  unknownOpen: number;
+  /** Open tickets that are neither a feature nor a bug. */
+  otherOpen: number;
 }
 
 /** Count distinct issues in the caller's scope. Neither inherited closures nor estimates earn credit. */
@@ -26,6 +30,8 @@ export function featureCounts(
     unclassified: 0,
     unknown: 0,
     unknownCompleted: 0,
+    unknownOpen: 0,
+    otherOpen: 0,
   };
   const seen = new Set<string>();
   for (const ticket of bugs?.tickets ?? []) {
@@ -44,11 +50,13 @@ export function featureCounts(
     if (ticket.follows || ticket.absorbedInto || closedAside(ticket.state, ticket.stateReason))
       continue;
     const kind = classification?.[ticket.key];
+    if (kind === 'other' && ticket.state === 'OPEN') result.otherOpen++;
     if (kind === 'other' || kind === 'bug' || kind === 'major' || kind === 'minor') continue;
     const done = ticket.state === 'CLOSED' && ticket.stateReason === 'COMPLETED';
     if (kind !== 'feature' || (!done && ticket.state !== 'OPEN')) {
       result.unknown++;
       if (done) result.unknownCompleted++;
+      if (ticket.state === 'OPEN') result.unknownOpen++;
       continue;
     }
     result.total++;
