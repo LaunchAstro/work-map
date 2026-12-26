@@ -6,12 +6,19 @@ import {
 import { SEAT_GAUGE_PENDING } from '../core/loading-bay.ts';
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, renameSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import { join } from 'node:path';
 import { SNAPSHOT_SCHEMA, AGENTS_SCHEMA } from '../core/contract.ts';
 import type { SyncResult } from '../core/sync.ts';
 import { currentVersions, siteVersionFindings } from '../core/versions.ts';
+import type { SyncProgress } from '../core/sync-progress.ts';
+import {
+  readAfterSync,
+  runAfterSync,
+  type AfterSyncResult,
+  type AfterSyncStep,
+} from './after-sync.ts';
 
 export type SyncSettings = {
   app: string;
@@ -181,9 +188,65 @@ export function syncEvidence(
         ...warned,
       };
 }
+export type AfterSync = (step: AfterSyncStep, data: string) => Promise<AfterSyncResult>;
+/** The page's progress line for a step after Sync; a courtesy, so a failed write is ignored. */
+function afterProgress(data: string, step: 'after' | 'done', label?: string): void {
+  const now = new Date().toISOString();
+  const progress: SyncProgress = {
+    schema: 'work-map-sync-progress/1',
+    startedAt: now,
+    at: now,
+    step,
+    done: 0,
+    total: null,
+    ...(label ? { label } : {}),
+  };
+  try {
+    const tmp = join(data, `.sync-progress.json.${process.pid}`);
+    writeFileSync(tmp, JSON.stringify(progress));
+    renameSync(tmp, join(data, 'sync-progress.json'));
+  } catch {}
+}
+/**
+ * The steps in after-sync.json, run one at a time after a complete Sync only. A failed step, or a file that
+ * cannot be read, becomes a warning: the Sync stays complete.
+ */
+async function withAfterSync(
+  result: SyncResult,
+  data: string,
+  after: AfterSync,
+): Promise<SyncResult> {
+  if (result.status !== 'complete') return result;
+  const { steps, invalid } = readAfterSync(data);
+  const warnings = [...(result.warnings ?? [])];
+  const notes = [...(result.notes ?? [])];
+  if (invalid) warnings.push('after-sync.json is not valid; no step ran after Sync');
+  // One step at a time, in the file's order.
+  const failed = await steps.reduce<Promise<string[]>>(async (earlier, step) => {
+    const list = await earlier;
+    afterProgress(data, 'after', step.name);
+    const done = await after(step, data).catch((error: unknown): AfterSyncResult => ({
+      ok: false,
+      reason: error instanceof Error ? error.message.slice(0, 180) : 'did not run',
+    }));
+    if (done.ok) {
+      if (done.summary) notes.push(`${step.name}: ${done.summary}`);
+      return list;
+    }
+    return [...list, `${step.name} failed: ${done.reason}`];
+  }, Promise.resolve([]));
+  warnings.push(...failed);
+  if (steps.length) afterProgress(data, 'done');
+  return {
+    ...result,
+    ...(warnings.length ? { warnings } : {}),
+    ...(notes.length ? { notes } : {}),
+  };
+}
 export function createMapSync(
   settings: SyncSettings,
   collect: Collector = runCollector,
+  after: AfterSync = runAfterSync,
 ): { run(): Promise<SyncResult> } {
   let running: Promise<SyncResult> | null = null;
   const run = (): Promise<SyncResult> => {
@@ -207,10 +270,11 @@ export function createMapSync(
             v = JSON.parse(await readFile(join(settings.data, 'versions.json'), 'utf8'));
           } catch {}
         }
-        return syncEvidence(s, a, githubStart, agentsStart, {
+        const evidence = syncEvidence(s, a, githubStart, agentsStart, {
           required: versionsRequired,
           value: v,
         });
+        return await withAfterSync(evidence, settings.data, after);
       } catch (error) {
         return {
           status: 'failed',
