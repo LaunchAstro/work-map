@@ -42,7 +42,7 @@ Scroll or drag to pan, pinch or ⌘ + scroll to zoom, and press `0` to go back t
   <img alt="The Basket card's details open beside it: its description, ticket completion and how the tickets are counted" src="docs/screenshots/card-light.png">
 </picture>
 
-The header counts the project's tickets, shows merges hour by hour in the map's time zone, and lists work no section places:
+The header counts the project's tickets, shows merges over 12 hours, a day, 30 days or all time in the map's time zone (**Hide** folds the panel away, and each map remembers it), and lists work no section places:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/header-dark.png">

@@ -23,7 +23,7 @@ function mergedContext(snapshot: Snapshot, ids: readonly string[] | null): strin
     }
   }
   if (!keys.size) return null;
-  return `${keys.size} merged ${keys.size === 1 ? 'PR' : 'PRs'} (${repo ? 'product' : 'mapped'})`;
+  return `${keys.size} ${keys.size === 1 ? 'PR' : 'PRs'} merged`;
 }
 
 export function featureSummary(
@@ -53,31 +53,44 @@ export function featureSummary(
   };
 }
 
+/** Whether the tickets not sorted yet are few enough that the bar still tells the truth: one in ten. */
+export const featuresCountable = (c: FeatureSummary): boolean =>
+  !!c && c.total > 0 && c.unknown * 10 <= c.total;
+
+/**
+ * What a card says on its face: the count, and only what would make it misleading. The tickets not sorted
+ * yet show once they are more than one in ten, and merged PRs where no feature is done; `featureWords` has all.
+ */
+export function featureFace(c: FeatureSummary): string {
+  if (!c) return featureWords(c);
+  return [
+    c.total ? `${c.completed} of ${c.total} done` : c.unknown ? null : 'None planned',
+    c.unknown && !featuresCountable(c) ? `+ ${c.unknown} not sorted yet` : null,
+    c.completed ? null : c.merged,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 export function featureWords(c: FeatureSummary): string {
   if (!c) return 'Pending · check ticket data';
-  if (c.unknown) {
-    const known = c.total
-      ? `${c.completed} completed · ${c.total - c.completed} open`
-      : 'Feature count pending';
-    return [
-      known,
-      'Classification incomplete',
-      `${c.unknown} untyped · ${c.unknownCompleted} already closed`,
-      c.merged,
-    ]
-      .filter(Boolean)
-      .join('\n');
-  }
-  const history = c.merged ? '\n' + c.merged : '';
-  if (!c.total) return 'No features' + history;
-  const pct = Math.min(
-    c.completed === c.total ? 100 : 99,
-    Math.round((100 * c.completed) / c.total),
-  );
-  return `${c.completed}/${c.total} classified · ${pct}%` + history;
+  const tickets = c.unknown === 1 ? 'ticket' : 'tickets';
+  const unsorted =
+    c.unknown === 0
+      ? null
+      : c.unknownCompleted === c.unknown
+        ? `+ ${c.unknown} closed ${tickets} not sorted yet`
+        : `+ ${c.unknown} ${tickets} not sorted yet${c.unknownCompleted ? `, ${c.unknownCompleted} closed` : ''}`;
+  const done = c.total ? `${c.completed} of ${c.total} done` : c.unknown ? null : 'None planned';
+  return [done, unsorted, c.merged].filter(Boolean).join('\n');
 }
 
 export function bugWords(c: FeatureSummary): string {
   if (!c) return 'Pending · check ticket data';
-  return `Major ${c.major} · Minor ${c.minor}${c.unclassified ? ' · Unclassified ' + c.unclassified : ''}`;
+  const words = [
+    c.major ? `${c.major} major` : null,
+    c.minor ? `${c.minor} minor` : null,
+    c.unclassified ? `${c.unclassified} not graded yet` : null,
+  ].filter(Boolean);
+  return words.length ? words.join(' · ') : 'None';
 }

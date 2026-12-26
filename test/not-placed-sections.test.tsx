@@ -116,6 +116,10 @@ const header = (s: Snapshot, t: TicketProgress | undefined, showUnmapped = false
       now={now}
       statsTab="merges"
       setStatsTab={() => {}}
+      folded={false}
+      setFolded={() => {}}
+      range="12h"
+      setRange={() => {}}
       setTip={() => {}}
       tip={null}
       showTip={() => {}}

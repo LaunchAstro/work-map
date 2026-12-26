@@ -77,6 +77,10 @@ function render(failed = false, tickets = progress, classification = s.ticketCla
         {...props}
         statsTab="scope"
         setStatsTab={noop}
+        folded={false}
+        setFolded={() => {}}
+        range="12h"
+        setRange={() => {}}
         setTip={noop}
         showUnmapped={false}
         setShowUnmapped={noop}
@@ -103,13 +107,13 @@ it('shows one pair of unweighted meters per scope, excluding closed bugs and non
   const root = render(false, progress, { ...s.ticketClassification, 'Example/api#4': 'other' });
   for (const scope of [root.querySelector('.overall-meters'), root.querySelectorAll('.stage')[1]]) {
     expect(scope?.querySelectorAll('.bar')).toHaveLength(2);
-    expect(scope?.textContent).toContain('1/2 classified · 50%');
-    expect(scope?.querySelector('.feature-row')?.textContent).not.toContain('untyped');
-    expect(scope?.textContent).toContain('Major 1 · Minor 1 · Unclassified 1');
+    expect(scope?.textContent).toContain('1 of 2 done');
+    expect(scope?.querySelector('.feature-row')?.textContent).not.toContain('not sorted');
+    expect(scope?.textContent).toContain('1 major · 1 minor · 1 not graded yet');
   }
-  expect(root.querySelector('#n-tasks')?.textContent).toContain('1/1 classified · 100%');
-  expect(root.querySelector('#n-fix')?.textContent).toContain('0/1 classified · 0%');
-  expect(root.querySelector('#n-found')?.textContent).toContain('No features');
+  expect(root.querySelector('#n-tasks')?.textContent).toContain('1 of 1 done');
+  expect(root.querySelector('#n-fix')?.textContent).toContain('0 of 1 done');
+  expect(root.querySelector('#n-found')?.textContent).toContain('None planned');
   expect(
     root.querySelector('.open-bugs,.review-meter,.progress-meter,.tickets-meter,.score-line'),
   ).toBeNull();
@@ -118,31 +122,30 @@ it('withholds failed and held figures without hiding unaffected sections', () =>
   expect(render(true).querySelectorAll('[role="meter"]')).toHaveLength(0);
   const root = render(false, { ...progress, pendingSections: ['tasks'] });
   expect(root.querySelector('.overall-meters')?.textContent).toContain('Pending');
-  expect(root.querySelector('#n-tasks')?.textContent).not.toContain('Major 1');
-  expect(root.querySelector('#n-fix')?.textContent).toContain('0/1 classified');
+  expect(root.querySelector('#n-tasks')?.textContent).not.toContain('1 major');
+  expect(root.querySelector('#n-fix')?.textContent).toContain('0 of 1 done');
 });
 it('copies the same section counts and withholds them after a failed refresh', () => {
   const node = s.stages[1]!.nodes[0]!;
   const text = buildSectionBrief(s, node).source.join(' ');
-  expect(text).toContain('1 completed · 0 open');
-  expect(text).toContain('Classification incomplete');
+  expect(text).toContain('1 of 1 done');
+  expect(text).toContain('+ 1 ticket not sorted yet');
   expect(text).not.toContain('%');
-  expect(text).toContain('Major 1 · Minor 1 · Unclassified 1');
-  expect(buildSectionBrief(s, node, true).source.join(' ')).not.toContain('1 completed');
+  expect(text).toContain('1 major · 1 minor · 1 not graded yet');
+  expect(buildSectionBrief(s, node, true).source.join(' ')).not.toContain('1 of 1 done');
 });
 
 it('explains the feature denominator once and avoids a false zero when every candidate is untyped', () => {
   const root = render(false, progress, {});
   const headline = root.querySelector('.overall-meters');
   expect(headline?.textContent).toContain(
-    'Percentages appear only when classification is complete. Closed untyped tickets do not count as completed features.',
+    'A feature counts as done once its ticket is finished. Tickets not sorted yet have no label saying what they are, so they are not counted.',
   );
-  expect(root.querySelector('#n-tasks')?.textContent).toContain('3 untyped · 1 already closed');
-  expect(root.querySelector('#n-tasks')?.textContent).not.toContain('No features');
-  expect(root.querySelector('#n-tasks')?.textContent).toContain('Feature count pending');
+  expect(root.querySelector('#n-tasks')?.textContent).toContain('+ 3 not sorted yet');
+  expect(root.querySelector('#n-tasks')?.textContent).not.toContain('None planned');
   expect(root.querySelector('#n-tasks [role="meter"]')).toBeNull();
   expect(
-    root.textContent?.split('Percentages appear only when classification is complete.'),
+    root.textContent?.split('A feature counts as done once its ticket is finished.'),
   ).toHaveLength(2);
 });
 
@@ -161,16 +164,38 @@ it('withholds a misleading zero for one open feature with 28 untyped tickets inc
     root.querySelector('#n-tasks'),
   ]) {
     const row = scope?.querySelector('.feature-row');
-    expect(row?.textContent).toContain('0 completed · 1 open');
-    expect(row?.textContent).toContain('Classification incomplete');
-    expect(row?.textContent).toContain('28 untyped · 22 already closed');
+    expect(row?.textContent).toContain('0 of 1 done');
+    expect(row?.textContent).toContain('+ 28 not sorted yet');
     expect(row?.textContent).not.toContain('%');
     expect(row?.querySelector('.bar,[role="meter"],[aria-valuenow]')).toBeNull();
     expect(scope?.querySelectorAll('.bar')).toHaveLength(1);
-    expect(scope?.textContent).toContain('Major 1 · Minor 1 · Unclassified 1');
+    expect(scope?.textContent).toContain('1 major · 1 minor · 1 not graded yet');
   }
   expect(root.querySelector('#n-tasks')?.getAttribute('data-progress')).toBe('unknown');
-  expect(root.querySelector('#n-tasks')?.getAttribute('aria-label')).toContain('22 already closed');
+  expect(root.querySelector('#n-tasks')?.getAttribute('aria-label')).toContain('22 closed');
+});
+
+it('keeps the bar while the tickets not sorted yet are one in ten or fewer, and says how many', () => {
+  const done = Array.from({ length: 10 }, (_, i) => ({
+    ...rows[0]!,
+    key: 'Example/api#' + (i + 200),
+  }));
+  const loose = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ ...rows[0]!, key: 'Example/api#' + (i + 300) }));
+  const classification = Object.fromEntries(done.map((t) => [t.key, 'feature' as const]));
+  for (const [count, words, meters] of [
+    [1, '+ 1 closed ticket not sorted yet', 1],
+    [2, '+ 2 closed tickets not sorted yet', 0],
+  ] as const) {
+    const tickets = { ...progress, ...group([...done, ...loose(count)]), bugs: group([]) };
+    const row = render(false, tickets, classification).querySelector('#n-tasks .feature-row');
+    expect(row?.textContent).toContain('10 of 10 done');
+    // Few enough and it moves to the hover; the bar stops short of full either way.
+    expect(row?.textContent?.includes('not sorted yet')).toBe(meters === 0);
+    expect(row?.querySelector('span')?.getAttribute('title')).toContain(words);
+    expect(row?.querySelector('[role="meter"]')?.getAttribute('aria-valuenow') ?? '99').toBe('99');
+    expect(row?.querySelectorAll('[role="meter"]')).toHaveLength(meters);
+  }
 });
 
 it('shows distinct merged product PRs separately for complete reviews with incomplete classification or no completed features', () => {
@@ -231,12 +256,12 @@ it('shows distinct merged product PRs separately for complete reviews with incom
     featureWords(
       featureSummary({ ...snapshot, work: { ...work, complete } }, sections, Date.parse(at), false),
     );
-  expect(words(['tasks', 'fix'])).toContain('2 merged PRs (product)');
-  expect(words(['tasks'])).toContain('2 merged PRs (product)');
-  expect(words(['fix'])).toContain('0/1 classified · 0%');
-  expect(words(['fix'])).toContain('2 merged PRs (product)');
-  expect(words(['tasks'], false)).not.toContain('merged PR');
-  expect(words(null)).not.toContain('merged PR');
+  expect(words(['tasks', 'fix'])).toContain('2 PRs merged');
+  expect(words(['tasks'])).toContain('2 PRs merged');
+  expect(words(['fix'])).toContain('0 of 1 done');
+  expect(words(['fix'])).toContain('2 PRs merged');
+  expect(words(['tasks'], false)).not.toContain('merged');
+  expect(words(null)).not.toContain('merged');
   expect(
     featureWords(
       featureSummary(
@@ -246,5 +271,5 @@ it('shows distinct merged product PRs separately for complete reviews with incom
         false,
       ),
     ),
-  ).toContain('3 merged PRs (mapped)');
+  ).toContain('3 PRs merged');
 });

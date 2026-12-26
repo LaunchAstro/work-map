@@ -348,7 +348,7 @@ export function buildSectionBrief(
       ...(ticketProgress
         ? [
             ...(features !== undefined
-              ? ['Features · ' + featureWords(features), 'Bugs · open · ' + bugWords(features)]
+              ? ['Features · ' + featureWords(features), 'Open bugs · ' + bugWords(features)]
               : [`Ticket completion: ${ticketWords(ticketCount)}`]),
             `Issue census: ${ticketProgress.at ? stamp(ticketProgress.at) : 'pending'}; ${ticketProgress.complete ? 'complete' : 'incomplete'}; unplaced ${ticketProgress.unplaced.length}; missing ${ticketProgress.missing.length}`,
             'Ticket closure does not establish reviewed, merged, deployed or live scope.',

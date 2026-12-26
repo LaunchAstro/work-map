@@ -41,6 +41,8 @@ describe('saved view', () => {
         percentages: false,
         agents: false,
         tab: 'scope',
+        folded: true,
+        range: '30d',
       },
       storage,
     );
@@ -51,6 +53,8 @@ describe('saved view', () => {
       percentages: false,
       agents: false,
       tab: 'scope',
+      folded: true,
+      range: '30d',
     });
     expect(readSavedView('agency', storage)).toEqual({ theme: 'light', tab: 'merges' });
     expect(savedMapId('', storage)).toBe('ops');

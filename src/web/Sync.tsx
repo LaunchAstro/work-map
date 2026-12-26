@@ -6,6 +6,7 @@ import type { AgentsSnapshot, Snapshot } from '../core/contract.ts';
 import type { VersionsSnapshot } from '../core/versions.ts';
 import { runSync, type SyncUi } from './sync-run.ts';
 import { mapPath } from './map-path.ts';
+import { HeaderCallout } from './Callout.tsx';
 
 export type { SyncUi } from './sync-run.ts';
 
@@ -68,6 +69,22 @@ export function useSync(
   };
 }
 
+/** One short thing to say in the header; the whole message waits behind Details. */
+function syncHead(sync: SyncUi): string {
+  switch (sync.state) {
+    case 'idle':
+      return '';
+    case 'busy':
+      return sync.message;
+    case 'complete':
+      return sync.message.includes('(warning)') ? 'Synced, with a warning' : 'Synced';
+    case 'incomplete':
+      return 'Sync incomplete';
+    case 'failed':
+      return 'Sync failed';
+  }
+}
+
 export function SyncControls({
   syncState,
   syncMap,
@@ -86,9 +103,27 @@ export function SyncControls({
       >
         {syncState.state === 'busy' ? 'Syncing…' : 'Sync all'}
       </button>
-      <span role="status" aria-live="polite">
-        {syncState.state === 'idle' ? '' : syncState.message}
+      <span
+        role="status"
+        aria-live="polite"
+        title={syncState.state === 'busy' ? syncState.message : undefined}
+      >
+        {syncHead(syncState)}
       </span>
+      {syncState.state === 'idle' || syncState.state === 'busy' ? null : (
+        <HeaderCallout
+          button="Details"
+          label="Last Sync details"
+          title="Last Sync"
+          snapshot={syncHead(syncState)}
+        >
+          <ul className="sync-lines">
+            {syncState.message.split(' · ').map((part, i) => (
+              <li key={`${i}:${part}`}>{part}</li>
+            ))}
+          </ul>
+        </HeaderCallout>
+      )}
     </div>
   );
 }

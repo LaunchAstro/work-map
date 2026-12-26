@@ -30,6 +30,7 @@ import { readSavedView, rememberHomeMap, savedMapId, writeSavedView } from './sa
 import { mapPath } from './map-path.ts';
 import { Header } from './Header.tsx';
 import { Overview } from './Overview.tsx';
+import type { MergeRange } from './activity.ts';
 import { Board } from './Board.tsx';
 import { useSync } from './Sync.tsx';
 
@@ -46,6 +47,8 @@ export function App(): ReactNode {
   const [showAgents, setShowAgents] = useState(opened.saved.agents ?? true);
   const [theme, setTheme] = useState<'light' | 'dark'>(opened.saved.theme ?? 'light');
   const [statsTab, setStatsTab] = useState<'scope' | 'merges'>(opened.saved.tab ?? 'merges');
+  const [folded, setFolded] = useState(opened.saved.folded ?? false);
+  const [range, setRange] = useState<MergeRange>(opened.saved.range ?? '12h');
   // The map this window shows is the address's `?map=` (#168); switching changes it in place.
   const [search, setSearch] = useState(() => globalThis.location?.search ?? '');
   useEffect(() => {
@@ -112,6 +115,8 @@ export function App(): ReactNode {
       setShowAgents(savedView.agents ?? true);
       setTheme(savedView.theme ?? 'light');
       setStatsTab(savedView.tab ?? 'merges');
+      setFolded(savedView.folded ?? false);
+      setRange(savedView.range ?? '12h');
     }
     setShownMap(mapId);
   }, [mapId, shownMap, opened.id, savedView]);
@@ -136,6 +141,8 @@ export function App(): ReactNode {
       percentages: showPercentages,
       agents: showAgents,
       tab: statsTab,
+      folded,
+      range,
     });
   }, [
     mapId,
@@ -147,6 +154,8 @@ export function App(): ReactNode {
     showPercentages,
     showAgents,
     statsTab,
+    folded,
+    range,
   ]);
   const { ref, view, dragging, moved, gesturing } = camera;
   // The picker switches in this window: the address gains `?map=`, the open map stays painted until
@@ -320,6 +329,10 @@ export function App(): ReactNode {
           now={now}
           statsTab={statsTab}
           setStatsTab={setStatsTab}
+          folded={folded}
+          setFolded={setFolded}
+          range={range}
+          setRange={setRange}
           setTip={setTip}
           tip={tip}
           showTip={showTip}

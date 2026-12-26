@@ -1,21 +1,40 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { ReactNode } from 'react';
-import { featureWords, bugWords, type FeatureSummary } from './feature-summary.ts';
+import {
+  bugWords,
+  featureFace,
+  featuresCountable,
+  featureWords,
+  type FeatureSummary,
+} from './feature-summary.ts';
 
 export function FeatureMeters({ counts: c }: { counts: FeatureSummary }): ReactNode {
-  const pct = c?.total && !c.unknown ? (100 * c.completed) / c.total : undefined;
+  // A full bar would say finished while a ticket still waits to be sorted.
+  const pct =
+    c && featuresCountable(c)
+      ? Math.min(c.unknown ? 99 : 100, (100 * c.completed) / c.total)
+      : undefined;
   const open = c ? c.major + c.minor + c.unclassified : 0;
   return (
     <>
       <div className="feature-row">
         <div className="bar-title">Features</div>
-        <span>{featureWords(c)}</span>
+        <span
+          title={
+            featureWords(c) +
+            (c?.unknown
+              ? '\nNot sorted yet: no label says whether it is a feature, a bug or something else, so it is not counted.'
+              : '')
+          }
+        >
+          {featureFace(c)}
+        </span>
         {pct !== undefined ? (
           <div
             className="bar"
             data-pending="no"
             role="meter"
-            aria-label="Classified features completed"
+            aria-label="Features done"
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={pct}
@@ -26,7 +45,7 @@ export function FeatureMeters({ counts: c }: { counts: FeatureSummary }): ReactN
         ) : null}
       </div>
       <div className="feature-row">
-        <div className="bar-title">Bugs · open</div>
+        <div className="bar-title">Open bugs</div>
         <span>{bugWords(c)}</span>
         <div className="bar" data-pending={c ? 'no' : 'yes'} aria-hidden="true">
           {c && open > 0 ? (

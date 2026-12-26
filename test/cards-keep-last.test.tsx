@@ -83,6 +83,10 @@ it('a skipped merge read keeps the last good merge figures, labelled with their 
       now={now}
       statsTab="merges"
       setStatsTab={() => {}}
+      folded={false}
+      setFolded={() => {}}
+      range="12h"
+      setRange={() => {}}
       setTip={() => {}}
       tip={null}
       showTip={() => {}}

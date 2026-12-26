@@ -125,7 +125,7 @@ it('aggregates unique counts across unequal and empty sections and refuses incon
 it('checks whole and selected section Sync against refreshed issue evidence', () => {
   expect(ticketSyncOutcome({ ticketProgress: progress }, null, at, now)).toMatchObject({
     status: 'complete',
-    message: 'Ticket census · 1/2 completed · 1 open',
+    message: '1 of 2 tickets done · 1 open',
   });
   expect(ticketSyncOutcome({ ticketProgress: progress }, 'small', at, now).message).toContain(
     'Shared ticket census refreshed; selected section · 1/1',
@@ -178,7 +178,7 @@ it('acknowledges fresh ticket evidence while separately reporting incomplete PR 
     expect(outcome.status).toBe('paused');
     expect(outcome.message).toContain(
       section === null
-        ? 'Ticket census · 1/2 completed · 1 open'
+        ? '1 of 2 tickets done · 1 open'
         : 'Shared ticket census refreshed; selected section · 1/1 completed',
     );
     expect(outcome.message).toContain('Other sources pending · Planning read is incomplete');
@@ -263,7 +263,7 @@ it('a ticket Sync names absorbed and dropped tickets beside the completed fracti
     totals: ticketCounts([done, absorbedTicket, droppedTicket, open], true),
   };
   expect(ticketSyncOutcome({ ticketProgress: p }, null, at, now).message).toBe(
-    'Ticket census · 2/3 counted complete (1 direct, 1 via parent) · 1 open · 1 absorbed · 1 dropped',
+    '2 of 3 tickets done · 1 open · 1 folded into a bigger ticket · 1 closed without being done, not counted',
   );
   expect(ticketSyncOutcome({ ticketProgress: p }, 'small', at, now).message).toBe(
     'Shared ticket census refreshed; selected section · 2/2 counted complete (1 direct, 1 via parent) · 0 open · 1 absorbed · 1 dropped',
@@ -309,6 +309,6 @@ it('keeps full historical credit apart from open work, closures and release evid
   expect(root.textContent).not.toContain('by audit');
   expect(root.textContent).toContain('reviewer independence');
   expect(ticketSyncOutcome({ ticketProgress: tickets }, null, at, now).message).toBe(
-    'Ticket census · ' + summary,
+    '0 of 2 tickets done · 1 open · 1 folded into a bigger ticket · 1 closed without being done, not counted',
   );
 });
