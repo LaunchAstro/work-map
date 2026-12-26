@@ -3,11 +3,16 @@
 // The overview strip under the header: merge progress or project scope, the merge summary, and the
 // placement counts (PRs not placed and map gaps, or tickets, PRs and files not placed apart).
 import { FeatureMeters } from './FeatureMeters.tsx';
+import { UnplacedBranches, unreadWords } from './Branches.tsx';
 import { featureSummary } from './feature-summary.ts';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import type { PrView, Snapshot } from '../core/contract.ts';
 import { currentMapGapReport } from '../core/map-gaps.ts';
-import { ticketProgressCurrent, type TicketProgress } from '../core/ticket-progress.ts';
+import {
+  ticketProgressCurrent,
+  type MissingLabel,
+  type TicketProgress,
+} from '../core/ticket-progress.ts';
 import { clockHours, mergeAxis, mergeHours, type MergeHour } from './activity.ts';
 import { Bar, tipHandlers, type Tip, type TipControls } from './Bar.tsx';
 import type { BarModel } from './bar-models.ts';
@@ -21,6 +26,11 @@ import { hourLabel, hourSpan } from '../core/time.ts';
 import { readOnce } from '../core/freshness.ts';
 
 const MERGE_WINDOW_HOURS = 12;
+const MISSING_WORDS: Readonly<Record<MissingLabel, string>> = {
+  area: 'area label',
+  type: 'type',
+  grade: 'bug grade',
+};
 
 /** One labelled bar in the project scope header. */
 function ProjectBar(
@@ -185,6 +195,9 @@ export function Overview({
     snapFailed === null &&
     ticketProgressCurrent(tickets, now) &&
     !offMap?.unreadLabels.length;
+  // Tickets missing an area, a type or a bug grade, named whenever the project sets `areaLabel`.
+  const unlabelled = tickets?.unlabelled;
+  const unlabelledShown = snapFailed === null && !!tickets && ticketProgressCurrent(tickets, now);
   const unmapped = s.unmapped.prs
     .map((n) => s.prs[String(n)])
     .filter((p): p is PrView => p !== undefined);
@@ -362,6 +375,34 @@ export function Overview({
               </span>
             </button>
           )}
+          {s.branches ? (
+            <button
+              type="button"
+              className="m gaps"
+              onClick={() => setShowUnmapped((v) => !v)}
+              title={
+                unreadWords(s.branches) ??
+                'Branches with unmerged work no section could place, read on Sync'
+              }
+            >
+              <span className="ml">Branches not placed</span>
+              <span className="big">
+                {s.branches.branches.filter((b) => b.home === null).length}
+              </span>
+              {s.branches.unread ? <small>{s.branches.unread} unread</small> : null}
+            </button>
+          ) : null}
+          {unlabelled ? (
+            <button
+              type="button"
+              className="m gaps"
+              onClick={() => setShowUnmapped((v) => !v)}
+              title="Open tickets missing an area label, a type or a bug grade"
+            >
+              <span className="ml">Missing labels</span>
+              <span className="big">{unlabelledShown ? unlabelled.length : '—'}</span>
+            </button>
+          ) : null}
           <div
             className="m"
             title={
@@ -413,6 +454,19 @@ export function Overview({
                 #{p.number}
               </a>{' '}
               {shortStamp(p.mergedAt)} · {p.title}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {showUnmapped && s.branches ? <UnplacedBranches branches={s.branches} /> : null}
+      {showUnmapped && unlabelled && unlabelledShown ? (
+        <ul className="ov-list" aria-label={`Tickets missing labels: ${unlabelled.length}`}>
+          {unlabelled.map((t) => (
+            <li key={t.key}>
+              <a href={t.url} target="_blank" rel="noreferrer">
+                {t.key}
+              </a>{' '}
+              {t.title} · missing {t.missing.map((m) => MISSING_WORDS[m]).join(', ')}
             </li>
           ))}
         </ul>

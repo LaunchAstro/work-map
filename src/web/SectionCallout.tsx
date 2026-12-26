@@ -3,6 +3,7 @@ import { featureSummary } from './feature-summary.ts';
 import { useState, type ReactNode } from 'react';
 import type { NodeView, Snapshot } from '../core/contract.ts';
 import {
+  alsoTouching,
   pendingTicketProgress,
   ticketCountMap,
   ticketProgressCurrent,
@@ -11,6 +12,7 @@ import { hasOutcomes } from './outcomes.ts';
 import { Callout, CalloutGroup } from './Callout.tsx';
 import { buildSectionBrief, sectionBriefMarkdown } from './sectionBrief.ts';
 import { DaysLeft, TicketDetails } from './TicketProgress.tsx';
+import { BranchList } from './Branches.tsx';
 import { shortStamp, type View } from './words.ts';
 
 export function SectionCallout(props: {
@@ -55,6 +57,11 @@ export function SectionCallout(props: {
           counts={props.snapshot.ticketProgress?.byNode[n.id]}
           bugs={props.snapshot.ticketProgress?.bugs?.byNode[n.id]}
           questions={props.snapshot.ticketProgress?.skipped?.filter((t) => t.section === n.id)}
+          also={
+            props.snapshot.ticketProgress
+              ? alsoTouching(props.snapshot.ticketProgress, n.id)
+              : undefined
+          }
           progress={props.snapshot.ticketProgress ?? pendingTicketProgress()}
           failed={props.ticketFailed}
           now={props.now}
@@ -146,6 +153,14 @@ export function SectionCallout(props: {
             </CalloutGroup>
           ))}
         {opted && <CalloutGroup title="Ticket counts and mapping">{inventory}</CalloutGroup>}
+        {props.snapshot.branches ? (
+          <CalloutGroup
+            title="Branches with unmerged work"
+            count={props.snapshot.branches.branches.filter((b) => b.home === n.id).length}
+          >
+            <BranchList branches={props.snapshot.branches} section={n.id} />
+          </CalloutGroup>
+        ) : null}
         <CalloutGroup title="Sources and status">
           {brief.source.map((source, index) => (
             <p key={index}>{source}</p>

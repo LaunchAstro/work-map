@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { dirname, isAbsolute, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
+import { BranchExceptionsSchema, type BranchExceptions } from '../core/branches.ts';
 import { classificationEnabled } from '../core/ticket-classification.ts';
 import { matches, typeLists } from '../core/ticket-progress.ts';
 import { SpecMembershipSchema, type SpecMembership } from '../core/spec-progress.ts';
@@ -124,6 +125,7 @@ const ProjectSchema: z.ZodType<Project> = z.object({
     )
     .optional(),
   planningSections: z.array(z.string().min(1)).optional(),
+  branchCompareCap: z.number().int().min(0).max(5000).optional(),
   timeZone: z.string().refine(isTimeZone, 'an IANA time zone, such as Europe/London').optional(),
   locale: z.string().refine(isLocale, 'a BCP 47 locale, such as en-GB').optional(),
   specDocuments: z.record(z.string().min(1), z.array(specDocument)).optional(),
@@ -137,6 +139,8 @@ const ProjectSchema: z.ZodType<Project> = z.object({
           .record(z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#[1-9]\d*$/), z.string().min(1))
           .optional(),
         areaLabel: z.string().min(1).optional(),
+        alsoLabel: z.string().min(1).optional(),
+        securityLabels: z.array(z.string().min(1)).optional(),
         bugLabels: z.array(z.string().min(1)).optional(),
         featureUnits: z.array(z.string().min(1)).optional(),
         featureIssues: issueKeys.optional(),
@@ -216,6 +220,8 @@ export interface Project {
   readonly reviewDebtLabels?: readonly string[] | undefined;
   /** The title switch-on issues start with, any case; unset, Switch-on. */
   readonly switchOnTitle?: string | undefined;
+  /** The branch compare calls one Sync may make; unset, 200. */
+  readonly branchCompareCap?: number | undefined;
   /** Sections whose build work is planning documents, so docs-only PRs tick build there. */
   readonly planningSections?: readonly string[] | undefined;
   /** Spec documents per section, as `owner/repo:path` on the default branch; each ticks spec when it exists. */
@@ -250,6 +256,15 @@ export interface Project {
          * other rule (code-factory#44).
          */
         readonly areaLabel?: string | undefined;
+        /**
+         * The prefix of a label naming another section a ticket also touches, such as `also: `. The
+         * ticket is listed there apart and counted only in its home section.
+         */
+        readonly alsoLabel?: string | undefined;
+        /**
+         * Labels of security tickets, which need no public grade; unset, `security` and `sensitive`.
+         */
+        readonly securityLabels?: readonly string[] | undefined;
         /** Labels of question cards (grilling, research, prototype): counted nowhere. */
         readonly skipLabels?: readonly string[] | undefined;
         /**
@@ -291,10 +306,60 @@ export interface Project {
     | undefined;
   readonly dependencies: { from: string; to: string; label: string }[];
 }
+export type SecurityGrades = Readonly<Record<string, 'major' | 'minor'>>;
 export interface ProjectContext {
   readonly project: Project;
   readonly root: string;
   readonly config: string;
+  /** Security tickets' private grades by key, from `security-grades.json` beside the settings file. */
+  readonly securityGrades: SecurityGrades;
+  /** Branch homes set by hand, from `branch-exceptions.json` beside the settings file. */
+  readonly branchExceptions: BranchExceptions;
+  /** Problems with optional settings files, each ignored rather than stopping the collector. */
+  readonly warnings: readonly string[];
+}
+/** The private grades of security tickets, which carry no public grade label. */
+export const SECURITY_GRADES_FILE = 'security-grades.json';
+const SecurityGradesSchema = z.strictObject({
+  grades: z.record(
+    z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#[1-9]\d*$/),
+    z.strictObject({
+      grade: z.enum(['major', 'minor']),
+      place: z.string().trim().min(1),
+      reason: z.string().trim().min(1),
+    }),
+  ),
+});
+/**
+ * Reads `security-grades.json` from the settings folder. Absent, it grades nothing; invalid, it grades
+ * nothing and says so. Only each grade leaves here: `place` and `reason` stay in the file.
+ */
+export function readSecurityGrades(config: string): {
+  grades: SecurityGrades;
+  warning: string | null;
+} {
+  const path = join(dirname(resolve(config)), SECURITY_GRADES_FILE);
+  let text: string;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { grades: {}, warning: null };
+    return { grades: {}, warning: `${SECURITY_GRADES_FILE} could not be read, so it was ignored` };
+  }
+  let parsed: z.infer<typeof SecurityGradesSchema>;
+  try {
+    parsed = SecurityGradesSchema.parse(JSON.parse(text));
+  } catch {
+    // The file is private: the warning names no ticket and quotes nothing from it.
+    return {
+      grades: {},
+      warning: `${SECURITY_GRADES_FILE} is not valid, so it was ignored: each entry needs grade (major or minor), place and reason`,
+    };
+  }
+  return {
+    grades: Object.fromEntries(Object.entries(parsed.grades).map(([key, e]) => [key, e.grade])),
+    warning: null,
+  };
 }
 /** The diagram's section ids, or undefined when the flow file cannot be read. */
 function flowSections(path: string): Set<string> | undefined {
@@ -305,6 +370,33 @@ function flowSections(path: string): Set<string> | undefined {
     return new Set(flow.nodes.map((node) => node.id));
   } catch {
     return undefined;
+  }
+}
+/** Branch homes set by hand, which win over the files a branch changes. */
+export const BRANCH_EXCEPTIONS_FILE = 'branch-exceptions.json';
+/** Reads `branch-exceptions.json` from the settings folder: absent, none; invalid, none and a warning. */
+export function readBranchExceptions(config: string): {
+  exceptions: BranchExceptions;
+  warning: string | null;
+} {
+  let text: string;
+  try {
+    text = readFileSync(join(dirname(resolve(config)), BRANCH_EXCEPTIONS_FILE), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+      return { exceptions: {}, warning: null };
+    return {
+      exceptions: {},
+      warning: `${BRANCH_EXCEPTIONS_FILE} could not be read, so it was ignored`,
+    };
+  }
+  try {
+    return { exceptions: BranchExceptionsSchema.parse(JSON.parse(text)).branches, warning: null };
+  } catch {
+    return {
+      exceptions: {},
+      warning: `${BRANCH_EXCEPTIONS_FILE} is not valid, so it was ignored: each "<owner/repo>:<branch>" entry needs home and reason`,
+    };
   }
 }
 export function readProject(config: string, root?: string): ProjectContext {
@@ -364,9 +456,14 @@ export function readProject(config: string, root?: string): ProjectContext {
     if (!project.repos.includes(repository))
       throw new Error(`Spec document repository is not configured: ${repository}`);
   }
+  const security = readSecurityGrades(file);
+  const exceptions = readBranchExceptions(file);
   return {
     project,
     root: resolve(root ?? dirname(file)),
     config: file,
+    securityGrades: security.grades,
+    branchExceptions: exceptions.exceptions,
+    warnings: [security.warning, exceptions.warning].filter((w): w is string => w !== null),
   };
 }

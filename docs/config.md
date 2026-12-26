@@ -6,16 +6,18 @@ This page lists every file the work map reads to draw a project, and every field
 
 A project keeps its config in its own roadmap repository. Each running map also has a data folder on the machine that runs it. The data folder holds what the collectors write, plus two optional files you add by hand.
 
-| File                           | Lives in           | Needed | What it holds                                                                       |
-| ------------------------------ | ------------------ | ------ | ----------------------------------------------------------------------------------- |
-| `project.json`                 | roadmap repository | yes    | Repositories, file names, labels and optional features.                             |
-| diagram (`files.flow`)         | roadmap repository | yes    | Stages, section cards and the wires between them.                                   |
-| audit (`files.audit`)          | roadmap repository | yes    | Weighted build units and how far each one is built. May be empty.                   |
-| units table (`files.plan`)     | roadmap repository | yes    | A Markdown table of units and the ticket IDs in each. May be empty.                 |
-| PR mapping (`files.mapping`)   | roadmap repository | no     | Hand-approved placements for merged PRs and switch-on issues.                       |
-| section map (`files.sections`) | roadmap repository | no     | Which source paths each section owns, and which map issues belong to which section. |
-| `maps.json`                    | data folder        | no     | Tabs that link several local maps.                                                  |
-| `versions.config.json`         | data folder        | no     | Public sites whose served build is compared with the product repository.            |
+| File                           | Lives in              | Needed | What it holds                                                                         |
+| ------------------------------ | --------------------- | ------ | ------------------------------------------------------------------------------------- |
+| `project.json`                 | roadmap repository    | yes    | Repositories, file names, labels and optional features.                               |
+| diagram (`files.flow`)         | roadmap repository    | yes    | Stages, section cards and the wires between them.                                     |
+| audit (`files.audit`)          | roadmap repository    | yes    | Weighted build units and how far each one is built. May be empty.                     |
+| units table (`files.plan`)     | roadmap repository    | yes    | A Markdown table of units and the ticket IDs in each. May be empty.                   |
+| PR mapping (`files.mapping`)   | roadmap repository    | no     | Hand-approved placements for merged PRs and switch-on issues.                         |
+| section map (`files.sections`) | roadmap repository    | no     | Which source paths each section owns, and which map issues belong to which section.   |
+| `security-grades.json`         | beside `project.json` | no     | Private grades of security tickets. See [security-grades.json](#security-gradesjson). |
+| `branch-exceptions.json`       | beside `project.json` | no     | Branch homes set by hand. See [branch-exceptions.json](#branch-exceptionsjson).       |
+| `maps.json`                    | data folder           | no     | Tabs that link several local maps.                                                    |
+| `versions.config.json`         | data folder           | no     | Public sites whose served build is compared with the product repository.              |
 
 The collectors take `--project` (the path to `project.json`), `--repo-root` and `--data`. Every path inside `project.json` is resolved against `--repo-root`. Without `--repo-root`, paths are resolved against the folder that holds `project.json`. The data folder defaults to `.data` in the tool's own folder.
 
@@ -32,6 +34,37 @@ examples/demo/roadmap/
 ```
 
 Kettle counts tickets, so its audit, units table and mapping are empty. A project can start the same way and add weighted units later.
+
+## security-grades.json
+
+Optional, and private: keep it out of any public repository. It sits in the same folder as `project.json` and grades security tickets, which carry no public grade label:
+
+```json
+{
+  "grades": {
+    "Owner/repo#12": { "grade": "major", "place": "src/sign-in", "reason": "One line on why." }
+  }
+}
+```
+
+`grade` is `major` or `minor`; `place` (a file or folder in the repository) and `reason` are required and stay in the file: the map shows neither. A grade applies only to a ticket with one of `progress.securityLabels` and no severity label, and counts in its section's major or minor bug totals like any other grade. An invalid file is reported as a warning in the collector's log and grades nothing; the map still draws.
+
+## branch-exceptions.json
+
+Optional. It sits in the same folder as `project.json` and gives a branch a home by hand, ahead of the files it changes:
+
+```json
+{
+  "branches": {
+    "Owner/repo:release/tools": {
+      "home": "outside",
+      "reason": "Release tooling, not product work."
+    }
+  }
+}
+```
+
+`home` is a section id on the diagram or `outside`; an entry naming neither is ignored. `reason` is shown beside the branch. An invalid file is reported as a warning in the collector's log and places nothing; the map still draws.
 
 ## project.json
 
@@ -147,22 +180,24 @@ A project with no weighted units can use an empty audit and an empty units table
 
 Count GitHub issues instead. Each issue in `repos` is placed on one section, or outside the plan, and the card counts closed against open. Only an issue closed as completed counts as done. Pull requests are never counted as tickets. An issue closed as not planned or as a duplicate is counted by the issue it was absorbed into, or dropped from the total when there is none; `CONTRACT.md` ("Optional ticket completion progress") has the counting rules.
 
-| Field                              | Shape                                                       | What it does                                                                                                                                                                                                                                         |
-| ---------------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `basis`                            | `"ticket-count"`                                            | Picks this mode.                                                                                                                                                                                                                                     |
-| `repositories`                     | `{ "<repository>": "<section id>" }`, required, may be `{}` | A default section for a repository's issues. The repository must be in `repos`. The value must be a section id, not `outside`. A default also places that repository's open PRs that nothing else places.                                            |
-| `issues`                           | optional, `{ "<issue key>": "<section id>" or "outside" }`  | Places one issue, ahead of all other evidence. The repository must be in `repos`. A key that the census does not find holds the whole count pending, so remove keys for deleted issues.                                                              |
-| `areaLabel`                        | optional, a label prefix such as `"area: "`                 | A ticket whose labels with this prefix name exactly one section on the diagram, or `outside`, is placed there ahead of every other rule, `progress.issues` included. A label naming no section is ignored; labels naming two sections place nothing. |
-| `bugLabels`                        | optional, list of labels                                    | An issue with any of these is a bug card. Bug cards are counted as open bugs on the card footer, never in Progress or Tickets. A label ending in `*` matches by prefix: `severity:*` matches `severity:high`.                                        |
-| `skipLabels`                       | optional, list of labels                                    | An issue with any of these, and no bug label, is a question. Questions are listed but counted nowhere. `*` works as in `bugLabels`.                                                                                                                  |
-| `featureIssues`                    | optional, list of issue keys                                | Reviewed feature tickets, such as `Owner/repo#12`. A feature, bug, skip or other label on the issue wins over the list.                                                                                                                              |
-| `otherIssues`                      | optional, list of issue keys                                | Reviewed tickets that are neither a feature nor a bug: chores, research, duplicates. A label wins as in `featureIssues`.                                                                                                                             |
-| `bugIssues`                        | optional, list of issue keys                                | Reviewed bugs with no grade. Each becomes a bug card unless a bug, skip, feature or other label already types it.                                                                                                                                    |
-| `majorBugIssues`, `minorBugIssues` | optional, lists of issue keys                               | Reviewed bugs graded major or minor, which also makes each a bug card as `bugIssues` does. A severity label wins over the grade. An issue in none of the lists and with no type label shows as unclassified. A key may sit in one type list only.    |
-| `notPlaced`                        | optional, `"sections"`                                      | Splits the header's "Not placed" figure into three counts: tickets on no section, PRs on no section (PRs declared outside left out), and files no section owns. Without it the header shows one figure.                                              |
-| `placement`                        | optional, see below                                         | Last-resort rules for issues that nothing else places.                                                                                                                                                                                               |
-| `unitAudit`                        | optional, see below                                         | Weights tickets by build unit, using a separate audit file.                                                                                                                                                                                          |
-| `recheck`                          | optional                                                    | Retired. See [Accepted but ignored](#accepted-but-ignored).                                                                                                                                                                                          |
+| Field                              | Shape                                                        | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ---------------------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `basis`                            | `"ticket-count"`                                             | Picks this mode.                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `repositories`                     | `{ "<repository>": "<section id>" }`, required, may be `{}`  | A default section for a repository's issues. The repository must be in `repos`. The value must be a section id, not `outside`. A default also places that repository's open PRs that nothing else places.                                                                                                                                                                                                                                           |
+| `issues`                           | optional, `{ "<issue key>": "<section id>" or "outside" }`   | Places one issue, ahead of all other evidence. The repository must be in `repos`. A key that the census does not find holds the whole count pending, so remove keys for deleted issues.                                                                                                                                                                                                                                                             |
+| `areaLabel`                        | optional, a label prefix such as `"area: "`                  | A ticket whose labels with this prefix name exactly one section on the diagram, or `outside`, is placed there ahead of every other rule, `progress.issues` included. A label naming no section is ignored; labels naming two sections place nothing. With it set, the header's "Missing labels" count names every open ticket with no such label, no type (a type label, a key in a type list, or a `skipLabels` question) or, for a bug, no grade. |
+| `alsoLabel`                        | optional, a label prefix such as `"also: "`                  | Each label with this prefix naming another section on the diagram lists the ticket on that section under "Also touches". The ticket still counts once, in its home section, and in none of that section's totals. A label naming its own home, `outside` or no section is ignored.                                                                                                                                                                  |
+| `bugLabels`                        | optional, list of labels                                     | An issue with any of these is a bug card. Bug cards are counted as open bugs on the card footer, never in Progress or Tickets. A label ending in `*` matches by prefix: `severity:*` matches `severity:high`.                                                                                                                                                                                                                                       |
+| `skipLabels`                       | optional, list of labels                                     | An issue with any of these, and no bug label, is a question. Questions are listed but counted nowhere. `*` works as in `bugLabels`.                                                                                                                                                                                                                                                                                                                 |
+| `securityLabels`                   | optional, list of labels; unset, `["security", "sensitive"]` | Marks a security ticket. It needs no public grade: "Missing labels" never asks for one.                                                                                                                                                                                                                                                                                                                                                             |
+| `featureIssues`                    | optional, list of issue keys                                 | Reviewed feature tickets, such as `Owner/repo#12`. A feature, bug, skip or other label on the issue wins over the list.                                                                                                                                                                                                                                                                                                                             |
+| `otherIssues`                      | optional, list of issue keys                                 | Reviewed tickets that are neither a feature nor a bug: chores, research, duplicates. A label wins as in `featureIssues`.                                                                                                                                                                                                                                                                                                                            |
+| `bugIssues`                        | optional, list of issue keys                                 | Reviewed bugs with no grade. Each becomes a bug card unless a bug, skip, feature or other label already types it.                                                                                                                                                                                                                                                                                                                                   |
+| `majorBugIssues`, `minorBugIssues` | optional, lists of issue keys                                | Reviewed bugs graded major or minor, which also makes each a bug card as `bugIssues` does. A severity label wins over the grade. An issue in none of the lists and with no type label shows as unclassified. A key may sit in one type list only.                                                                                                                                                                                                   |
+| `notPlaced`                        | optional, `"sections"`                                       | Splits the header's "Not placed" figure into three counts: tickets on no section, PRs on no section (PRs declared outside left out), and files no section owns. Without it the header shows one figure.                                                                                                                                                                                                                                             |
+| `placement`                        | optional, see below                                          | Last-resort rules for issues that nothing else places.                                                                                                                                                                                                                                                                                                                                                                                              |
+| `unitAudit`                        | optional, see below                                          | Weights tickets by build unit, using a separate audit file.                                                                                                                                                                                                                                                                                                                                                                                         |
+| `recheck`                          | optional                                                     | Retired. See [Accepted but ignored](#accepted-but-ignored).                                                                                                                                                                                                                                                                                                                                                                                         |
 
 With neither `bugLabels` nor `skipLabels`, every issue is a work card.
 
@@ -209,6 +244,8 @@ Retired. `{ "basis": "estimated-scope", "scope": "<relative path>" }` is still a
 Both go into `snapshot.json` as `display`. A browser that lacks the zone shows UTC+10 instead, and one that lacks the locale writes `en-AU`; the other setting still holds.
 
 #### Planning sections
+
+`branchCompareCap`: the most compare calls one Sync makes to place branches, 0 to 5000; unset, 200. With a section map, Sync lists the product repository's branches and, for each branch but the default whose head is new or has moved, reads the files it changes against the default branch. A branch's home is the section that owns most of those files (shared files and files no section owns are left out). A tie, or no owned file, leaves it not placed, and the Overview's "Branches not placed" lists it with why. Each answer is kept in the data folder (`branches.json`) by head commit, so a Sync compares only branches that moved. Branches the cap leaves unread are counted on screen and read on a later Sync. The read costs no GraphQL points: one REST call for the default branch, one per hundred branches, and at most the cap in compare calls.
 
 `planningSections`: a list of section ids. A PR that changes only documentation (every file under `docs/` or ending `.md`) counts as build work only in these sections. Elsewhere a documentation-only PR does not tick the build step.
 

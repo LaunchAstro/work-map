@@ -1,7 +1,14 @@
 import type { Project } from '../readers/project.ts';
 import { closedAside } from './absorption.ts';
 import type { TicketClass, TicketClassification } from './contract.ts';
-import { matches, privateType, typeLists, type TicketProgress } from './ticket-progress.ts';
+import {
+  bugGrade,
+  matches,
+  privateType,
+  securityLabels,
+  typeLists,
+  type TicketProgress,
+} from './ticket-progress.ts';
 import type { WorkIssue } from './work.ts';
 
 export function classificationEnabled(project: Project): boolean {
@@ -23,6 +30,8 @@ export function classifyTickets(
   progress: TicketProgress,
   issues: Readonly<Record<string, WorkIssue>>,
   project: Project,
+  /** Security tickets' private grades by key, from the project's `security-grades.json`. */
+  securityGrades: Readonly<Record<string, 'major' | 'minor'>> = {},
 ): TicketClassification {
   const rules = project.progress;
   if (rules?.basis !== 'ticket-count') return {};
@@ -71,19 +80,17 @@ export function classifyTickets(
     const issue = issues[row.key];
     classes[row.key] = 'unknown';
     if (!issue?.contextComplete || issue.key !== row.key) continue;
-    let major = matches(issue.labels, rules.majorBugLabels);
-    let minor = matches(issue.labels, rules.minorBugLabels);
-    // A severity label wins; with none, the private grade by key, then ungraded.
-    if (!major && !minor) {
-      const grade = rules.majorBugIssues?.includes(row.key)
-        ? 'major'
-        : rules.minorBugIssues?.includes(row.key)
-          ? 'minor'
-          : undefined;
-      major = grade === 'major';
-      minor = grade === 'minor';
-    }
-    classes[row.key] = major === minor ? 'bug' : major ? 'major' : 'minor';
+    // A severity label wins; with none, a security ticket's private grade, the grade by key, then ungraded.
+    const severity = [rules.majorBugLabels, rules.minorBugLabels].some((rule) =>
+      matches(issue.labels, rule),
+    );
+    const secret =
+      !severity &&
+      matches(issue.labels, securityLabels(rules)) &&
+      Object.hasOwn(securityGrades, row.key)
+        ? securityGrades[row.key]
+        : undefined;
+    classes[row.key] = secret ?? bugGrade(rules, row.key, issue.labels) ?? 'bug';
   }
   return classes;
 }
