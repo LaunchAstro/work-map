@@ -34,7 +34,7 @@ export function BranchList(props: { branches: BranchPlacement; section: string }
 /** How many branches this Sync left unread, or null when it read them all. */
 export function unreadWords(branches: BranchPlacement): string | null {
   return branches.unread
-    ? `${plural(branches.unread, 'branch', 'branches')} left unread: the cap of ${plural(branches.cap, 'compare call')} per Sync was reached or a compare failed; a later Sync reads them`
+    ? `${plural(branches.unread, 'branch', 'branches')} left unread: the cap of ${plural(branches.cap, 'compare call')} per Sync was reached, the Sync ran out of time or a compare failed; a later Sync reads them`
     : null;
 }
 

@@ -198,6 +198,12 @@ function mapGapBudget(): number {
   const left = Number.isFinite(stopAt) ? stopAt - Date.now() - 120_000 : 10 * 60_000;
   return Math.max(MAP_GAP_MIN_MS, Math.min(MAP_GAP_MAX_MS, left));
 }
+/** When the branch read must stop so versions and publishing still fit in the Sync; none for a timer retry. */
+const BRANCH_RESERVE_MS = 90_000;
+function branchStop(): number | undefined {
+  const stopAt = Date.parse(values['stop-at'] ?? '');
+  return Number.isFinite(stopAt) ? stopAt - BRANCH_RESERVE_MS : undefined;
+}
 function writeAtomic(name: string, value: unknown): void {
   const path = join(data, name);
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
@@ -526,6 +532,7 @@ async function refreshExtras(work: WorkCache, tagged: (reader: string) => GhRun)
             run: (args) => tagged('branches')(args, 15_000, 8 * 1024 * 1024),
             previous: readBranchCache(readJson<unknown>(join(data, 'branches.json'), null)),
             cap: project.branchCompareCap ?? DEFAULT_COMPARE_CAP,
+            stopAt: branchStop(),
             now: new Date(),
           }),
         );

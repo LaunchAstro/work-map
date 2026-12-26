@@ -3,7 +3,7 @@
 // The branch read on Sync: the repository's branches, and for each one but the default whose head is
 // new or moved, the files it changes against the default branch (GitHub's compare endpoint). Each
 // answer is kept by head commit, so a Sync re-reads only branches that moved, and `cap` bounds the
-// compare calls one Sync makes; the rest are named as unread and read on a later Sync.
+// compare calls one Sync makes and `stopAt` its time; the rest are named as unread and read on a later Sync.
 //
 // Cost: REST only, no GraphQL points. One call for the default branch, one per hundred branches, and
 // at most `cap` compare calls (each 502 retry counts against the cap).
@@ -31,11 +31,16 @@ export async function refreshBranches(input: {
   /** The compare calls this Sync may make. */
   cap: number;
   now: Date;
+  /** No compare starts after this time (ms); the branches left are unread. Unset, only the cap bounds the read. */
+  stopAt?: number | undefined;
+  clock?: () => number;
   /** Waits before a compare GitHub answered 502 for is asked again; real time by default. */
   sleep?: (ms: number) => Promise<void>;
 }): Promise<BranchCache> {
   const { repo, run } = input;
   const sleep = input.sleep ?? realSleep;
+  const clock = input.clock ?? Date.now;
+  const stopAt = input.stopAt ?? Infinity;
   const checkedAt = input.now.toISOString();
   const prior = input.previous?.repo === repo ? input.previous : null;
   const kept = (note: string): BranchCache => ({
@@ -93,7 +98,7 @@ export async function refreshBranches(input: {
       continue;
     }
     let answer: z.infer<typeof compareAnswer> | null = null;
-    for (let attempt = 0; attempt < TRIES && calls < input.cap; attempt++) {
+    for (let attempt = 0; attempt < TRIES && calls < input.cap && clock() < stopAt; attempt++) {
       calls++;
       try {
         answer = compareAnswer.parse(
