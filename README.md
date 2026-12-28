@@ -87,6 +87,7 @@ For a second project, install again with another `WORK_MAP_PROJECT` and `WORK_MA
 The map reads GitHub's GraphQL API through `gh`, under your login. GitHub gives each login 5,000 points an hour, shared with everything else that uses that login, so the map reads as little as it can:
 
 - **Every five minutes** it reads only the merge panel (pull requests merged since the last read and the merge queue): about one point.
+- **Every thirty minutes** that same timer reads what **Sync** reads, so nobody has to press it. `WORK_MAP_SYNC_MINUTES` in the job's environment sets another time; `0` leaves it to the button.
 - **Sync** reads the merge panel, the cards whose issues or pull requests changed since the last read, and map gaps. A card read starts with one search for what changed, so a quiet project costs a few points and a busy one more.
 - **A card never read** is read once by the next five-minute read.
 
