@@ -13,6 +13,7 @@
 #   WORK_MAP_PORT         the server's loopback port (default 4317)
 #   WORK_MAP_DATA         the runtime data folder (default ~/.local/share/work-map/<project id>)
 #   WORK_MAP_SELF_UPDATE  1 lets the github job pull this tool's checkout before each run (default 0)
+#   WORK_MAP_SYNC_MINUTES how old the last Sync may be before the github job syncs by itself (default 30; 0: never)
 #   WORK_MAP_ROUND_ROOT   a folder of round-*/events.log logs the agents job reads (optional; must exist);
 #                         unset, OA_ROUND_ROOT from the environment (its older name) is used
 # --no-launchd writes the job files and prints the launchctl commands instead of running them; it still builds
@@ -23,7 +24,7 @@ set -eu
 APP="$(cd "$(dirname "$0")/.." && pwd)"
 AGENTS="$HOME/Library/LaunchAgents"
 DOMAIN="gui/$(id -u)"
-KEYS='WORK_MAP_PROJECT WORK_MAP_ROADMAP WORK_MAP_NODE WORK_MAP_LABEL WORK_MAP_PORT WORK_MAP_DATA WORK_MAP_SELF_UPDATE WORK_MAP_ROUND_ROOT'
+KEYS='WORK_MAP_PROJECT WORK_MAP_ROADMAP WORK_MAP_NODE WORK_MAP_LABEL WORK_MAP_PORT WORK_MAP_DATA WORK_MAP_SELF_UPDATE WORK_MAP_SYNC_MINUTES WORK_MAP_ROUND_ROOT'
 config='' launchd=1 build=1 remove=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -99,6 +100,7 @@ ID=$(project_id) || fail "could not read the project id from $PROJECT"
 DATA=$(setting WORK_MAP_DATA)
 PORT=$(setting WORK_MAP_PORT)
 SELF_UPDATE=$(setting WORK_MAP_SELF_UPDATE)
+SYNC_MINUTES=$(setting WORK_MAP_SYNC_MINUTES)
 ROUND_ROOT=$(setting WORK_MAP_ROUND_ROOT)
 ROUND_NAME=WORK_MAP_ROUND_ROOT
 # Jobs installed before WORK_MAP_ROUND_ROOT carried OA_ROUND_ROOT; a re-install run the old way keeps the folder.
@@ -115,6 +117,7 @@ check_label
 case "$PORT" in *[!0-9]*) fail "WORK_MAP_PORT '$PORT' must be a port from 1024 to 65535" ;; esac
 [ "$PORT" -ge 1024 ] && [ "$PORT" -le 65535 ] || fail "WORK_MAP_PORT '$PORT' must be a port from 1024 to 65535"
 case "$SELF_UPDATE" in 0 | 1) ;; *) fail "WORK_MAP_SELF_UPDATE must be 0 or 1" ;; esac
+case "$SYNC_MINUTES" in *[!0-9]*) fail "WORK_MAP_SYNC_MINUTES '$SYNC_MINUTES' must be a whole number of minutes, or 0" ;; esac
 [ -z "$ROUND_ROOT" ] || [ -d "$ROUND_ROOT" ] || fail "$ROUND_NAME '$ROUND_ROOT' is not a folder"
 
 xml() { printf '%s' "$1" | sed 's/\&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g'; }
@@ -133,6 +136,7 @@ plist() {
     echo "<key>WORK_MAP_DATA</key><string>$(xml "$DATA")</string>"
     echo "<key>WORK_MAP_PORT</key><string>$PORT</string>"
     echo "<key>WORK_MAP_SELF_UPDATE</key><string>$SELF_UPDATE</string>"
+    [ "$1" != github ] || [ -z "$SYNC_MINUTES" ] || echo "<key>WORK_MAP_SYNC_MINUTES</key><string>$SYNC_MINUTES</string>"
     [ -z "$ROUND_ROOT" ] || echo "<key>WORK_MAP_ROUND_ROOT</key><string>$(xml "$ROUND_ROOT")</string>"
     echo '</dict>'
     case "$2" in

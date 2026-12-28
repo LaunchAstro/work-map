@@ -13,6 +13,8 @@ import { fileFor, resolveInside, typeOf } from './serve-paths.ts';
 import { forwardToMap } from './map-forward.ts';
 import { toolCommit, watchToolCommit } from './tool-commit.ts';
 import type { SyncResult } from '../core/sync.ts';
+import { saysPending, type SyncMark } from '../core/refresh-scope.ts';
+import { readJson } from '../readers/local.ts';
 
 const app = fileURLToPath(new URL('../..', import.meta.url));
 
@@ -78,10 +80,11 @@ const server = createServer(async (req, res) => {
       'cache-control': 'no-store',
     });
     // A failed or interrupted Sync must remain visible after reload without editing the snapshot.
-    if (
-      file === resolveInside(roots.data, 'snapshot.json') &&
-      resolveInside(roots.data, 'sync-pending.json')
-    )
+    const marker =
+      file === resolveInside(roots.data, 'snapshot.json')
+        ? resolveInside(roots.data, 'sync-pending.json')
+        : null;
+    if (marker && saysPending(readJson<SyncMark | null | undefined>(marker, undefined), Date.now()))
       res.end(JSON.stringify({ ...JSON.parse(body.toString('utf8')), syncPending: true }));
     else res.end(body);
   } catch {

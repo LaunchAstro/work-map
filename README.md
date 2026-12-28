@@ -67,16 +67,17 @@ The header counts the project's tickets, shows merges over 12 hours, a day, 30 d
 
 The installer's settings come from the environment or from a file of `KEY=value` lines (`--config FILE`):
 
-| Setting                | Default                                | What it is                                                      |
-| ---------------------- | -------------------------------------- | --------------------------------------------------------------- |
-| `WORK_MAP_PROJECT`     | required                               | the project's `project.json`                                    |
-| `WORK_MAP_ROADMAP`     | required                               | a clone of the roadmap repository; the five-minute job pulls it |
-| `WORK_MAP_NODE`        | `node` on `PATH`                       | a Node 24 executable                                            |
-| `WORK_MAP_PORT`        | `4317`                                 | the server's port on `127.0.0.1`                                |
-| `WORK_MAP_DATA`        | `~/.local/share/work-map/<project id>` | where the map keeps its reads                                   |
-| `WORK_MAP_LABEL`       | `local.work-map.<project id>`          | the launchd jobs' label prefix                                  |
-| `WORK_MAP_SELF_UPDATE` | `0`                                    | `1` pulls this tool's checkout before each five-minute read     |
-| `WORK_MAP_ROUND_ROOT`  | none                                   | a folder of `round-*/events.log` agent run logs (must exist)    |
+| Setting                 | Default                                | What it is                                                            |
+| ----------------------- | -------------------------------------- | --------------------------------------------------------------------- |
+| `WORK_MAP_PROJECT`      | required                               | the project's `project.json`                                          |
+| `WORK_MAP_ROADMAP`      | required                               | a clone of the roadmap repository; the five-minute job pulls it       |
+| `WORK_MAP_NODE`         | `node` on `PATH`                       | a Node 24 executable                                                  |
+| `WORK_MAP_PORT`         | `4317`                                 | the server's port on `127.0.0.1`                                      |
+| `WORK_MAP_DATA`         | `~/.local/share/work-map/<project id>` | where the map keeps its reads                                         |
+| `WORK_MAP_LABEL`        | `local.work-map.<project id>`          | the launchd jobs' label prefix                                        |
+| `WORK_MAP_SELF_UPDATE`  | `0`                                    | `1` pulls this tool's checkout before each five-minute read           |
+| `WORK_MAP_SYNC_MINUTES` | `30`                                   | minutes after the last Sync before the map syncs by itself; `0` never |
+| `WORK_MAP_ROUND_ROOT`   | none                                   | a folder of `round-*/events.log` agent run logs (must exist)          |
 
 Run the installer again to change a setting. `sh ops/install.sh --remove`, with the same `WORK_MAP_PROJECT` (or `WORK_MAP_LABEL`), takes out this map's jobs. `--no-launchd` writes the job files and prints the `launchctl` commands instead of running them.
 
@@ -87,7 +88,7 @@ For a second project, install again with another `WORK_MAP_PROJECT` and `WORK_MA
 The map reads GitHub's GraphQL API through `gh`, under your login. GitHub gives each login 5,000 points an hour, shared with everything else that uses that login, so the map reads as little as it can:
 
 - **Every five minutes** it reads only the merge panel (pull requests merged since the last read and the merge queue): about one point.
-- **Every thirty minutes** that same timer reads what **Sync** reads, so nobody has to press it. `WORK_MAP_SYNC_MINUTES` in the job's environment sets another time; `0` leaves it to the button.
+- **Every thirty minutes** that same timer reads what **Sync** reads, so nobody has to press it: GitHub, and the public sites in `versions.config.json` if there are any. `WORK_MAP_SYNC_MINUTES` sets another time; `0` leaves it to the button. With too few points left it waits for the next five-minute read.
 - **Sync** reads the merge panel, the cards whose issues or pull requests changed since the last read, and map gaps. A card read starts with one search for what changed, so a quiet project costs a few points and a busy one more.
 - **A card never read** is read once by the next five-minute read.
 
