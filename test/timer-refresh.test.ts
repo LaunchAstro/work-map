@@ -22,13 +22,14 @@ writeFileSync(
   `
 import { appendFileSync, readFileSync } from 'node:fs';
 const args = process.argv.slice(2);
-const { merged } = JSON.parse(readFileSync(${JSON.stringify(state)}, 'utf8'));
+const { merged, left = 5000, broken = false } = JSON.parse(readFileSync(${JSON.stringify(state)}, 'utf8'));
 const say = (label, value) => { appendFileSync(${JSON.stringify(calls)}, label + '\\n'); process.stdout.write(JSON.stringify(value)); };
 const page = { hasNextPage: false, endCursor: null };
 const pr = (p) => ({ number: p.number, title: 'PR ' + p.number, body: 'Why: x', url: 'https://github.com/Demo/product/pull/' + p.number, mergedAt: p.at, updatedAt: p.at, headRefName: 'b-' + p.number, labels: { totalCount: 0, nodes: [] } });
 const workPr = (p) => ({ ...pr(p), createdAt: p.at, headRepository: { nameWithOwner: 'Demo/product' }, latestOpinionatedReviews: { totalCount: 0, nodes: [] }, comments: { totalCount: 0, nodes: [] }, closingIssuesReferences: { totalCount: 0, nodes: [] }, timelineItems: { totalCount: 0, pageInfo: { hasNextPage: false }, nodes: [] }, files: { totalCount: 1, nodes: [{ path: 'src/a.ts' }] } });
 if (/^repos\\/.+\\/contents\\//.test(args[1] ?? '')) { appendFileSync(${JSON.stringify(calls)}, 'file:' + args[1].replace(/.*\\/contents\\//, '') + '\\n'); process.stderr.write('gh: Not Found (HTTP 404)'); process.exit(1); }
-else if (args[1] === 'rate_limit') say('rate_limit', { resources: { core: { remaining: 5000 }, graphql: { remaining: 5000 } } });
+else if (args[1] === 'rate_limit') say('rate_limit', { resources: { core: { remaining: 5000 }, graphql: { remaining: left } } });
+else if (broken) { process.stderr.write('gh: broken'); process.exit(1); }
 else {
   const q = args.find((a) => a.startsWith('query=')) ?? '';
   const rateLimit = { cost: 1, remaining: 4990 };
@@ -81,19 +82,21 @@ writeFileSync(
 );
 
 const now = Date.now();
-const setMerged = (numbers: number[]): void =>
+/** `left`: the GraphQL points GitHub says are left; `broken`: every query fails. */
+const setMerged = (numbers: number[], github: { left?: number; broken?: boolean } = {}): void =>
   writeFileSync(
     state,
     JSON.stringify({
+      ...github,
       merged: numbers.map((n) => ({
         number: n,
         at: new Date(now - (10 - n) * 1000).toISOString(),
       })),
     }),
   );
-/** One collector run; returns the calls it made and its runs.jsonl line. */
 /** '0', the button alone, but where a case asks for the timer's own Sync. */
 let syncMinutes = '0';
+/** One collector run; returns the calls it made and its runs.jsonl line. */
 function collect(...flags: string[]): {
   calls: string[];
   log: Record<string, unknown>;
@@ -257,12 +260,66 @@ it('the timer reads as a Sync does once the last one is old enough, with nobody 
     // A map that never kept the time of a Sync does one.
     rmSync(last);
     expect(collect().log).toMatchObject({ scope: 'sync', timerSync: true });
+    // A time ahead of the clock, once the clock was set back, is no reason to wait for it.
+    minutesAgo(-600);
+    expect(collect().log).toMatchObject({ scope: 'sync', timerSync: true });
+    // Blanks alone are no setting: the default stands.
+    minutesAgo(31);
+    syncMinutes = '  ';
+    expect(collect().log).toMatchObject({ scope: 'sync', timerSync: true });
     // 0 leaves it to the button.
     minutesAgo(600);
     syncMinutes = '0';
     expect(collect().log).toMatchObject({ scope: 'timer' });
+    // A wrong value stops the timer alone, not the button.
+    syncMinutes = 'abc';
+    expect(collect().status).not.toBe(0);
+    expect(collect('--sync').status).toBe(0);
   } finally {
     syncMinutes = '0';
+  }
+});
+
+it('with GitHub points low the timer leaves its Sync for later and goes on as an ordinary run', () => {
+  const last = join(data, 'last-sync.json');
+  const marker = join(data, 'sync-pending.json');
+  const old = JSON.stringify({ at: new Date(Date.now() - 31 * 60_000).toISOString() });
+  writeFileSync(last, old);
+  syncMinutes = '30';
+  try {
+    setMerged([1, 2], { left: 1400 });
+    const low = collect();
+    expect(low.status).toBe(0);
+    expect(low.log).toMatchObject({ scope: 'timer', cardsRead: false });
+    expect(low.log['skipped']).toContain('1400 left');
+    expect(low.log).not.toHaveProperty('timerSync');
+    expect(existsSync(marker)).toBe(false);
+    expect(readFileSync(last, 'utf8')).toBe(old);
+    // The next run tries again, with no fifteen minutes between.
+    setMerged([1, 2]);
+    expect(collect().log).toMatchObject({ scope: 'sync', timerSync: true });
+  } finally {
+    syncMinutes = '0';
+    setMerged([1, 2]);
+  }
+});
+
+it("a timer's Sync that fails leaves the mark of a failed Sync, no longer one under way", () => {
+  const marker = join(data, 'sync-pending.json');
+  writeFileSync(
+    join(data, 'last-sync.json'),
+    JSON.stringify({ at: new Date(Date.now() - 31 * 60_000).toISOString() }),
+  );
+  syncMinutes = '30';
+  try {
+    setMerged([1, 2], { broken: true });
+    expect(collect().status).toBe(1);
+    const mark = JSON.parse(readFileSync(marker, 'utf8')) as Record<string, unknown>;
+    expect(Object.keys(mark)).toEqual(['started']);
+  } finally {
+    syncMinutes = '0';
+    setMerged([1, 2]);
+    rmSync(marker, { force: true });
   }
 });
 

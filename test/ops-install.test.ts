@@ -106,6 +106,15 @@ it('passes a round-log folder to the jobs only when one is set', () => {
   expect(plist('local.work-map.demo.agents').get('WORK_MAP_ROUND_ROOT')).toBe(join(home, 'rounds'));
 });
 
+it("gives the timer's Sync minutes to the five-minute job alone, and only when set; 0 is a setting", () => {
+  expect(install(['--no-build']).status).toBe(0);
+  expect(plist('local.work-map.demo.github').has('WORK_MAP_SYNC_MINUTES')).toBe(false);
+  expect(install(['--no-build'], { WORK_MAP_SYNC_MINUTES: '0' }).status).toBe(0);
+  expect(plist('local.work-map.demo.github').get('WORK_MAP_SYNC_MINUTES')).toBe('0');
+  expect(plist('local.work-map.demo.serve').has('WORK_MAP_SYNC_MINUTES')).toBe(false);
+  expect(plist('local.work-map.demo.agents').has('WORK_MAP_SYNC_MINUTES')).toBe(false);
+});
+
 it('takes the round-log folder from OA_ROUND_ROOT, the older name, when WORK_MAP_ROUND_ROOT is unset, and says so', () => {
   mkdirSync(join(home, 'rounds'));
   const old = install(['--no-build'], {}, { OA_ROUND_ROOT: '~/rounds' });
@@ -199,6 +208,8 @@ it.each([
   [{ WORK_MAP_PORT: '4317x' }, /port/i],
   [{ WORK_MAP_LABEL: 'my map' }, /label/i],
   [{ WORK_MAP_SELF_UPDATE: 'yes' }, /SELF_UPDATE/],
+  [{ WORK_MAP_SYNC_MINUTES: '-5' }, /SYNC_MINUTES/],
+  [{ WORK_MAP_SYNC_MINUTES: '1.5' }, /SYNC_MINUTES/],
   [{ WORK_MAP_ROUND_ROOT: '/nonexistent/rounds' }, /ROUND_ROOT/],
   [{ WORK_MAP_PROJECT: '/nonexistent/project.json' }, /project/i],
   [{ WORK_MAP_TYPO: '1' }, /WORK_MAP_TYPO/],
