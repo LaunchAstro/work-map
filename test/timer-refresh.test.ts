@@ -92,6 +92,8 @@ const setMerged = (numbers: number[]): void =>
     }),
   );
 /** One collector run; returns the calls it made and its runs.jsonl line. */
+/** '0', the button alone, but where a case asks for the timer's own Sync. */
+let syncMinutes = '0';
 function collect(...flags: string[]): {
   calls: string[];
   log: Record<string, unknown>;
@@ -117,6 +119,7 @@ function collect(...flags: string[]): {
         PATH: `${bin}:${process.env['PATH']}`,
         WORK_MAP_PROJECT: '',
         WORK_MAP_ROADMAP: '',
+        WORK_MAP_SYNC_MINUTES: syncMinutes,
       },
       encoding: 'utf8',
       timeout: 30_000,
@@ -237,6 +240,30 @@ it('after a failed Sync the timer waits, then retries it as a Sync and recovers 
   // The timer is itself again.
   const next = collect();
   expect(next.log).toMatchObject({ scope: 'timer', cardsRead: false });
+});
+
+it('the timer reads as a Sync does once the last one is old enough, with nobody pressing it', () => {
+  syncMinutes = '30';
+  try {
+    const last = join(data, 'last-sync.json');
+    const minutesAgo = (n: number) =>
+      writeFileSync(last, JSON.stringify({ at: new Date(Date.now() - n * 60_000).toISOString() }));
+    minutesAgo(29);
+    expect(collect().log).toMatchObject({ scope: 'timer', cardsRead: false });
+    minutesAgo(31);
+    expect(collect().log).toMatchObject({ scope: 'sync', cardsRead: true, timerSync: true });
+    // That one counts, so the next pass is an ordinary one again.
+    expect(collect().log).toMatchObject({ scope: 'timer', cardsRead: false });
+    // A map that never kept the time of a Sync does one.
+    rmSync(last);
+    expect(collect().log).toMatchObject({ scope: 'sync', timerSync: true });
+    // 0 leaves it to the button.
+    minutesAgo(600);
+    syncMinutes = '0';
+    expect(collect().log).toMatchObject({ scope: 'timer' });
+  } finally {
+    syncMinutes = '0';
+  }
 });
 
 it('a timer retry that fails again waits another fifteen minutes from that try', () => {
