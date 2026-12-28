@@ -68,7 +68,14 @@ import {
   refresh,
   type GithubCache,
 } from '../readers/github.ts';
-import { githubScope, mergedSince, readsCards, type GithubScope } from '../core/refresh-scope.ts';
+import {
+  githubScope,
+  mergedSince,
+  readsCards,
+  SYNC_RETRY_MS,
+  type GithubScope,
+  type SyncMark,
+} from '../core/refresh-scope.ts';
 import {
   briefBoxes,
   newestRound,
@@ -110,8 +117,7 @@ const syncMarker = join(data, 'sync-pending.json');
  * After a failed or stopped Sync the timer neither publishes over it nor stops for good: every fifteen
  * minutes (from the Sync, then from its own last try) it reads as a Sync does, and success clears the mark.
  */
-const SYNC_RETRY_MS = 15 * 60_000;
-const pendingSync = readJson<{ started?: string; retriedAt?: string } | null>(syncMarker, null);
+const pendingSync = readJson<SyncMark | null>(syncMarker, null);
 const lastTry = Math.max(
   Date.parse(pendingSync?.started ?? '') || 0,
   Date.parse(pendingSync?.retriedAt ?? '') || 0,
@@ -122,14 +128,46 @@ const timerRetry =
   !values.full &&
   existsSync(syncMarker) &&
   Date.now() - lastTry >= SYNC_RETRY_MS;
-const explicitSync = positionals[0] === 'github' && (values.sync || values.full || timerRetry);
+/**
+ * Nobody has to press Sync: when the last complete one is this old, the timer reads as a Sync does.
+ * WORK_MAP_SYNC_MINUTES=0 leaves it to the button. A time ahead of the clock counts by its distance,
+ * so a clock set back does not stop it.
+ */
+function timerSyncIsDue(): boolean {
+  const minutes = Number(process.env['WORK_MAP_SYNC_MINUTES']?.trim() || 30);
+  if (!Number.isInteger(minutes) || minutes < 0)
+    throw new Error('WORK_MAP_SYNC_MINUTES must be a whole number of minutes, or 0');
+  const last = readJson<{ at?: string } | null>(join(data, 'last-sync.json'), null);
+  const age = Math.abs(Date.now() - (Date.parse(last?.at ?? '') || 0));
+  return minutes > 0 && age >= minutes * 60_000;
+}
+let timerSync =
+  positionals[0] === 'github' &&
+  !values.sync &&
+  !values.full &&
+  !existsSync(syncMarker) &&
+  timerSyncIsDue();
+let explicitSync =
+  positionals[0] === 'github' && (values.sync || values.full || timerRetry || timerSync);
 // generate.ts holds snapshot.lockf across the whole read, so a mark found here is a Sync that did not finish.
 const waitingForRetry = positionals[0] === 'github' && !explicitSync && existsSync(syncMarker);
 if (timerRetry)
   writeAtomic('sync-pending.json', { ...pendingSync, retriedAt: new Date().toISOString() });
-else if (explicitSync) writeAtomic('sync-pending.json', { started: new Date().toISOString() });
+else if (explicitSync)
+  writeAtomic('sync-pending.json', {
+    started: new Date().toISOString(),
+    ...(timerSync ? { timer: true } : {}),
+  } satisfies SyncMark);
 else if (positionals[0] === 'snapshot' && existsSync(syncMarker))
   throw new Error('Previous Sync incomplete. Run Sync again before refreshing the snapshot.');
+// The timer's Sync is said on the page only once it has failed: then its mark is any failed Sync's.
+process.on('exit', (code) => {
+  const mark = timerSync && code !== 0 ? readJson<SyncMark | null>(syncMarker, null) : null;
+  if (mark)
+    writeAtomic('sync-pending.json', {
+      started: mark.started ?? new Date().toISOString(),
+    } satisfies SyncMark);
+});
 const bindings =
   positionals[0] === 'agents'
     ? null
@@ -442,6 +480,7 @@ function publish(cache: GithubCache, work: WorkCache, readCards: boolean): void 
   }
   if (explicitSync) {
     rmSync(syncMarker, { force: true });
+    writeAtomic('last-sync.json', { at: syncStartedAt });
     if (snapshot.ticketProgress?.complete !== false)
       console.log(
         writeRepoStatus({
@@ -627,11 +666,14 @@ async function github(): Promise<void> {
       }
       return out;
     };
-  const scope: GithubScope = githubScope({ sync: values.sync || timerRetry, full: values.full });
-  syncProgress('cards');
+  let scope: GithubScope = githubScope({
+    sync: values.sync || timerRetry || timerSync,
+    full: values.full,
+  });
+  if (!timerSync) syncProgress('cards');
   const asked = Math.max(MIN_FLOOR, Number(values.floor) || MIN_FLOOR);
   // A timer retry of a failed Sync keeps the timer's larger reserve for the people using GitHub.
-  const floor = scope === 'timer' || timerRetry ? Math.max(LIGHT_FLOOR, asked) : asked;
+  const floor = scope === 'timer' || timerRetry || timerSync ? Math.max(LIGHT_FLOOR, asked) : asked;
   const res = await refresh({
     cache,
     run: tagged('merges'),
@@ -640,6 +682,15 @@ async function github(): Promise<void> {
     repo: project.productRepo,
     switchOnTitle: project.switchOnTitle,
   });
+  // Too few points left for the timer's Sync: nobody asked for it, so it is no failed one. This run goes
+  // on as an ordinary one, and the next tries again.
+  if (timerSync && res.log.skipped) {
+    timerSync = false;
+    explicitSync = false;
+    scope = 'timer';
+    rmSync(syncMarker, { force: true });
+  }
+  if (timerSync) syncProgress('cards');
   const oldWork = readJson<WorkCache>(join(data, 'work-cache.json'), emptyWorkCache(project.id));
   const readCards = readsCards(scope, oldWork, project.id);
   const work = readCards
@@ -672,6 +723,7 @@ async function github(): Promise<void> {
   } = {
     ...res.log,
     ...(timerRetry ? { syncRetry: true } : {}),
+    ...(timerSync ? { timerSync: true } : {}),
     githubCalls,
     scope,
     cardsRead: readCards,

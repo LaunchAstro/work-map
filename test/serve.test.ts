@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -76,8 +76,10 @@ describe('the local server', () => {
   });
 });
 
+const minutesAgo = (n: number): string => new Date(Date.now() - n * 60_000).toISOString();
+
 describe('the server command', () => {
-  it('still takes the retired --audit-runtime option, ignores it, serves the page and answers Sync', async () => {
+  it('still takes the retired --audit-runtime option, serves the page, says when a Sync is pending and answers Sync', async () => {
     const reservation = createServer();
     await new Promise<void>((done) => reservation.listen(0, '127.0.0.1', done));
     const address = reservation.address();
@@ -122,6 +124,19 @@ describe('the server command', () => {
       const page = await fetch(`http://127.0.0.1:${port}/`);
       expect(page.status).toBe(200);
       expect(await page.text()).toBe('page');
+      // A Sync that did not finish is said; one the timer has under way is not, until it is overdue.
+      const marker = join(data, 'sync-pending.json');
+      const pending = async (mark: unknown): Promise<unknown> => {
+        writeFileSync(marker, JSON.stringify(mark));
+        const snapshot = await fetch(`http://127.0.0.1:${port}/data/snapshot.json`);
+        return ((await snapshot.json()) as { syncPending?: boolean }).syncPending;
+      };
+      expect(await pending({ started: minutesAgo(1) })).toBe(true);
+      expect(await pending({ started: minutesAgo(1), timer: true })).toBeUndefined();
+      expect(await pending({ started: minutesAgo(16), timer: true })).toBe(true);
+      expect(await pending({ timer: true })).toBe(true);
+      expect(await pending(null)).toBe(true);
+      rmSync(marker);
       // With no project configured, Sync still answers with a reply the screen's schema reads.
       const reply = await fetch(`http://127.0.0.1:${port}/sync`, {
         method: 'POST',
